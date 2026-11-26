@@ -9,3 +9,6 @@ __pycache__/
 backend/.vcamp_jwt_secret
 backend/logs/
 backend/backups/
+backend/*.db
+release/*.exe
+release/*.msi

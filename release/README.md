@@ -1,6 +1,9 @@
 # VDart Companion (VCamp) – Windows Release Package
 
-This folder contains the standalone Windows 10/11 release artifacts for **VDart Companion (VCamp v3.0.0)**.
+This folder holds the release documentation, SHA-256 verification sums, and locally built Windows 10/11 artifacts for **VDart Companion (VCamp v3.0.0)**.
+
+> [!NOTE]
+> Compiled binary installers (`*.exe`, `*.msi`) are excluded from Git tracking via `.gitignore` to keep the repository lightweight. Upload the built installers directly to **GitHub Releases** when distributing, or run `npx tauri build` in `desktop/` to regenerate them locally.
 
 ## Release Artifacts
 
