@@ -37,7 +37,7 @@ def trigger_benchmark_evaluation(
 
 @router.get("/latest", response_model=EvaluationResponse)
 def get_latest_evaluation(
-    current_employee: Employee = Depends(get_current_employee),
+    current_employee: Employee = Depends(require_admin),
     db: Session = Depends(get_db)
 ):
     """Retrieves the most recent verified model evaluation run."""

@@ -170,6 +170,7 @@ async def chat_with_companion(
         conversation_history=conv_history,
         employee_memories=memories_list,
         custom_system_prompt=profile.system_prompt,
+        companion_name=profile.companion_name,
         provider=request.ai_provider or profile.ai_provider,
         model=request.ai_model or profile.ai_model,
         api_key=request.api_key,
@@ -185,11 +186,18 @@ async def chat_with_companion(
         sentiment_emotion=sentiment_res["primary_emotion"] if profile.consent_sentiment else None,
         sentiment_confidence=sentiment_res["confidence"] if profile.consent_sentiment else None,
     )
+    current_employee.last_activity = conv.updated_at
     db.add(companion_msg)
     db.commit()
     db.refresh(companion_msg)
 
-    suggested_q = question_service.get_contextual_suggestion(db, current_employee.id, profile)
+    suggested_q = await question_service.get_contextual_suggestion_async(
+        db=db,
+        employee_id=current_employee.id,
+        profile=profile,
+        user_message=request.message,
+        api_key=request.api_key,
+    )
 
     return ChatResponse(
         conversation_id=conv.id,

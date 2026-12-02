@@ -1,13 +1,16 @@
 import React, { useEffect } from 'react';
 import { CompanionOverlay } from './components/CompanionOverlay';
 import { useCompanionStore } from './stores/companionStore';
+import { useDesktopStore } from './stores/desktopStore';
 
 export const App: React.FC = () => {
   const { isChatOpen, setIsChatOpen, isDashboardOpen, setIsDashboardOpen, hydrateDesktopPersistence } = useCompanionStore();
+  const hydrateDesktopSettings = useDesktopStore((s) => s.hydrateDesktopSettings);
 
   useEffect(() => {
     void hydrateDesktopPersistence();
-  }, [hydrateDesktopPersistence]);
+    void hydrateDesktopSettings();
+  }, [hydrateDesktopPersistence, hydrateDesktopSettings]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {

@@ -16,12 +16,20 @@ from ..services.companion_service import companion_service
 router = APIRouter(prefix="/companion", tags=["Personalized Companion"])
 
 
+def _serialize_profile(profile) -> CompanionProfileResponse:
+    res = CompanionProfileResponse.model_validate(profile)
+    res.nickname = profile.companion_name
+    res.selected_avatar = profile.selected_character_id
+    return res
+
+
 @router.get("/profile", response_model=CompanionProfileResponse)
 def get_companion_profile(
     current_employee: Employee = Depends(get_current_employee),
     db: Session = Depends(get_db),
 ):
-    return companion_service.get_or_create_profile(db, current_employee)
+    profile = companion_service.get_or_create_profile(db, current_employee)
+    return _serialize_profile(profile)
 
 
 @router.put("/profile", response_model=CompanionProfileResponse)
@@ -32,6 +40,17 @@ def update_companion_profile(
 ):
     profile = companion_service.get_or_create_profile(db, current_employee)
     payload = update_data.model_dump(exclude_unset=True)
+
+    # Support explicit alias fields for personal nickname and selected avatar
+    if "nickname" in payload and payload["nickname"] is not None:
+        payload["companion_name"] = payload.pop("nickname")
+    else:
+        payload.pop("nickname", None)
+
+    if "selected_avatar" in payload and payload["selected_avatar"] is not None:
+        payload["selected_character_id"] = payload.pop("selected_avatar")
+    else:
+        payload.pop("selected_avatar", None)
 
     consent_keys = {"consent_sentiment", "consent_memory", "consent_questions", "retention_days"}
     if any(k in payload for k in consent_keys):
@@ -45,11 +64,12 @@ def update_companion_profile(
         )
 
     for key, value in payload.items():
-        setattr(profile, key, value)
+        if hasattr(profile, key):
+            setattr(profile, key, value)
 
     db.commit()
     db.refresh(profile)
-    return profile
+    return _serialize_profile(profile)
 
 
 @router.post("/model/upload", response_model=CompanionModelAssetResponse)

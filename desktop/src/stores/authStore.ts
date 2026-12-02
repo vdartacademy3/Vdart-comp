@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { apiClient } from '../services/apiClient';
+import { useCompanionStore } from './companionStore';
 
 export interface EmployeeUser {
   id: number;
@@ -66,6 +67,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
         isLoading: false,
         error: null,
       });
+      void useCompanionStore.getState().syncFromBackendProfile();
       return true;
     } catch (err: any) {
       set({ isLoading: false, error: err.message || 'Unable to connect or invalid credentials' });
@@ -96,6 +98,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
         isLoading: false,
         error: null,
       });
+      void useCompanionStore.getState().syncFromBackendProfile();
       return true;
     } catch (err: any) {
       set({ isLoading: false, error: err.message || 'Registration failed' });
@@ -174,6 +177,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
         token,
         authMode: 'enterprise',
       });
+      void useCompanionStore.getState().syncFromBackendProfile();
       return true;
     } catch {
       apiClient.setToken(null);

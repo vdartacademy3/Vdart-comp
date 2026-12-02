@@ -5,9 +5,9 @@ description = "VCamp Native 3D AI Desktop Companion"
 authors = ["VCamp Team"]
 edition = "2021"
 
-[lib]
-name = "vcamp_desktop_lib"
-crate-type = ["staticlib", "rlib"]
+[[bin]]
+name = "vcamp-desktop"
+path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2.2", features = [] }

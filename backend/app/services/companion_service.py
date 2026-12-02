@@ -1,5 +1,4 @@
-import os
-import shutil
+import uuid
 from pathlib import Path
 from sqlalchemy.orm import Session
 from fastapi import UploadFile, HTTPException, status
@@ -15,14 +14,15 @@ class CompanionService:
         if not profile:
             profile = CompanionProfile(
                 employee_id=employee.id,
-                companion_name=f"{employee.full_name}'s VCamp",
+                companion_name="VCamp",
                 personality_tone="supportive",
                 active_language="auto",
                 selected_voice="Microsoft Heera - English (India)",
                 speech_rate=1.0,
                 speech_pitch=1.0,
                 auto_speak=True,
-                robot_size="medium"
+                robot_size="medium",
+                selected_character_id="sheru_bhai",
             )
             db.add(profile)
             db.commit()
@@ -31,32 +31,50 @@ class CompanionService:
 
     @staticmethod
     def upload_3d_model(db: Session, employee: Employee, file: UploadFile) -> CompanionModelAsset:
-        """Saves and associates a custom GLB/GLTF 3D model with the employee."""
-        filename = file.filename or "custom_model.glb"
-        ext = filename.split(".")[-1].lower()
+        """Saves and associates a validated GLB/GLTF 3D model with the employee."""
+        safe_name = Path(file.filename or "custom_model.glb").name
+        ext = safe_name.rsplit(".", 1)[-1].lower() if "." in safe_name else ""
         if ext not in ["glb", "gltf"]:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Only .glb and .gltf 3D model formats are supported"
             )
 
-        # Employee isolated directory
-        emp_upload_dir = settings.UPLOAD_DIR / f"emp_{employee.id}"
-        emp_upload_dir.mkdir(parents=True, exist_ok=True)
-        
-        target_path = emp_upload_dir / filename
-        
-        file_size = 0
-        with open(target_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-            file_size = target_path.stat().st_size
-
-        if file_size > settings.MAX_UPLOAD_SIZE_BYTES:
-            target_path.unlink(missing_ok=True)
+        raw_head = file.file.read(16)
+        file.file.seek(0)
+        if ext == "glb" and not raw_head.startswith(b"glTF"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"File exceeds maximum allowed size of {settings.MAX_UPLOAD_SIZE_BYTES // (1024*1024)}MB"
+                detail="Invalid GLB file signature"
             )
+
+        # Employee isolated directory with traversal & streaming size protection
+        emp_upload_dir = (settings.UPLOAD_DIR / f"emp_{employee.id}").resolve()
+        emp_upload_dir.mkdir(parents=True, exist_ok=True)
+        unique_name = f"{uuid.uuid4().hex[:8]}_{safe_name}"
+        target_path = (emp_upload_dir / unique_name).resolve()
+        if not target_path.is_relative_to(emp_upload_dir):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid upload filename path",
+            )
+
+        file_size = 0
+        chunk_size = 1024 * 1024  # 1MB
+        with open(target_path, "wb") as buffer:
+            while True:
+                chunk = file.file.read(chunk_size)
+                if not chunk:
+                    break
+                file_size += len(chunk)
+                if file_size > settings.MAX_UPLOAD_SIZE_BYTES:
+                    buffer.close()
+                    target_path.unlink(missing_ok=True)
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"File exceeds maximum allowed size of {settings.MAX_UPLOAD_SIZE_BYTES // (1024*1024)}MB",
+                    )
+                buffer.write(chunk)
 
         # Deactivate any previous active model for this employee
         db.query(CompanionModelAsset).filter(
@@ -66,7 +84,7 @@ class CompanionService:
         # Save model record
         model_asset = CompanionModelAsset(
             employee_id=employee.id,
-            model_name=filename,
+            model_name=safe_name,
             file_path=str(target_path),
             file_size_bytes=file_size,
             model_format=ext,

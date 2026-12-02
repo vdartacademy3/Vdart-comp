@@ -5,6 +5,8 @@ import { analyzeSentimentLocal } from './sentimentService';
 import { sendGroqChatMessage } from './groqService';
 import { speechService } from './speechService';
 import { moodTimelineService } from './moodTimelineService';
+import { apiClient } from './apiClient';
+import { useAuthStore } from '../stores/authStore';
 
 export interface QuestionEngineConfig {
   intervalSeconds: number;       // e.g. 120 (Testing: 2 minutes)
@@ -22,6 +24,16 @@ const DAILY_TRACK_KEY = 'vcamp_daily_question_count_v2';
 
 class QuestionEngineService {
   private currentQuestion: QuestionItem | null = null;
+  private currentBackendMeta: {
+    category_id?: number;
+    question_reference_id?: number;
+    generated_question_id?: number;
+    question_key: string;
+    trigger_context: string;
+    generation_source?: string;
+    model_provider?: string;
+    model_name?: string;
+  } | null = null;
   private assistantFollowUp: string | null = null;
   private isThinking: boolean = false;
   private config: QuestionEngineConfig = {
@@ -196,6 +208,121 @@ class QuestionEngineService {
     return allValidated[Math.floor(Math.random() * allValidated.length)];
   }
 
+  private rephraseReferenceIndirectly(rawText: string, category: string): string {
+    const cleanCat = (category || 'workday').toLowerCase();
+    const cleaned = (rawText || '').trim();
+    if (!cleaned) {
+      return `How have things been feeling around ${cleanCat} for you lately?`;
+    }
+    const normalized = cleaned.replace(/^are you\s+/i, 'have you noticed feeling ')
+      .replace(/^how would you describe\s+/i, 'how has ')
+      .replace(/\byour current\b/gi, 'your day-to-day');
+    if (normalized.toLowerCase() === cleaned.toLowerCase()) {
+      return `Checking in softly on ${cleanCat} — how has everything been pacing for you today?`;
+    }
+    return normalized.endsWith('?') ? `Quick check-in — ${normalized.charAt(0).toLowerCase()}${normalized.slice(1)}` : `Checking in softly — how has ${cleanCat} been feeling for you lately?`;
+  }
+
+  private async recordBackendInteraction(
+    status: 'answered' | 'skipped' | 'snoozed' | 'dismissed',
+    answerText?: string
+  ): Promise<{ followup_reply?: string } | null> {
+    const meta = this.currentBackendMeta;
+    const q = this.currentQuestion;
+    const { authMode } = useAuthStore.getState();
+    if (authMode !== 'enterprise' || !apiClient.getToken() || !q) return null;
+
+    try {
+      return await apiClient.post('/questions/respond', {
+        question_key: meta?.question_key || `local_q_${q.id}`,
+        question_text: q.text,
+        trigger_context: meta?.trigger_context || q.category.toLowerCase().replace(/\s+/g, '_'),
+        category_id: meta?.category_id,
+        question_reference_id: meta?.question_reference_id,
+        generated_question_id: meta?.generated_question_id,
+        generation_source: meta?.generation_source || 'ai',
+        model_provider: meta?.model_provider,
+        model_name: meta?.model_name,
+        status,
+        answer_text: answerText,
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  public presentBackendSuggestion(suggestion: {
+    question_key: string;
+    question_text: string;
+    generated_question?: string;
+    generated_question_id?: number;
+    category_id?: number;
+    category_name?: string;
+    question_reference_id?: number;
+    trigger_context?: string;
+    generation_source?: string;
+    model_provider?: string;
+    model_name?: string;
+    options?: string[];
+  }): boolean {
+    if (!suggestion || !(suggestion.generated_question || suggestion.question_text)) {
+      return false;
+    }
+    if (this.currentQuestion !== null || this.isThinking) {
+      return false;
+    }
+    const configActive = this.config.isAutoEnabled && !this.config.isPaused && !this.isQuietHours();
+    if (!configActive) return false;
+
+    const optionDict: Record<string, string> = {};
+    (suggestion.options || ['Helpful check-in', 'Doing fine', 'Skip for now']).forEach((opt, idx) => {
+      optionDict[String.fromCharCode(65 + idx)] = opt;
+    });
+
+    const displayText = suggestion.generated_question || suggestion.question_text;
+    const refId = suggestion.question_reference_id || Date.now();
+    this.currentQuestion = {
+      id: refId,
+      text: displayText,
+      category: suggestion.category_name || suggestion.trigger_context || 'General Wellbeing',
+      options: optionDict,
+      qualityScore: 1,
+      status: 'validated',
+      flags: [],
+      isActive: true,
+    };
+    this.currentBackendMeta = {
+      category_id: suggestion.category_id,
+      question_reference_id: suggestion.question_reference_id,
+      generated_question_id: suggestion.generated_question_id,
+      question_key: suggestion.question_key,
+      trigger_context: suggestion.trigger_context || 'general',
+      generation_source: suggestion.generation_source || 'ai',
+      model_provider: suggestion.model_provider,
+      model_name: suggestion.model_name,
+    };
+    this.assistantFollowUp = null;
+    this.isThinking = false;
+    this.lastAskedTimestamp = Date.now();
+    this.incrementDailyCount();
+
+    const store = useCompanionStore.getState();
+    if (store.isSleeping) store.setIsSleeping(false);
+    store.setEmotion('curious', 3500);
+    store.triggerAction('greet', 2500);
+
+    if (store.autoSpeak && !this.isQuietHours()) {
+      speechService.speak(displayText, {
+        rate: store.speechRate,
+        pitch: store.speechPitch,
+        voiceName: store.speechVoice,
+      });
+    }
+
+    this.notify();
+    return true;
+  }
+
   /**
    * Triggers a question check-in directly beside the desktop robot.
    */
@@ -220,10 +347,32 @@ class QuestionEngineService {
       }
     }
 
+    const { authMode } = useAuthStore.getState();
+    if (authMode === 'enterprise' && apiClient.getToken()) {
+      void apiClient.get('/questions/next')
+        .then((res) => {
+          if (res?.consent_enabled && !res?.quiet_hours_active && res?.suggestion) {
+            this.presentBackendSuggestion(res.suggestion);
+          } else if (force && res?.consent_enabled !== false) {
+            this.triggerLocalIndirectFallback();
+          }
+        })
+        .catch(() => {
+          if (force) this.triggerLocalIndirectFallback();
+        });
+      return true;
+    }
+
+    return this.triggerLocalIndirectFallback();
+  }
+
+  private triggerLocalIndirectFallback(): boolean {
     const q = this.selectBestQuestion();
     if (!q) return false;
 
-    this.currentQuestion = q;
+    const indirectText = this.rephraseReferenceIndirectly(q.text, q.category);
+    this.currentQuestion = { ...q, text: indirectText };
+    this.currentBackendMeta = null;
     this.assistantFollowUp = null;
     this.isThinking = false;
     this.lastAskedTimestamp = Date.now();
@@ -239,7 +388,7 @@ class QuestionEngineService {
 
     // 2. Announce question via TTS if enabled and not forced silent
     if (store.autoSpeak && !this.isQuietHours()) {
-      speechService.speak(q.text, {
+      speechService.speak(indirectText, {
         rate: store.speechRate,
         pitch: store.speechPitch,
         voiceName: store.speechVoice,
@@ -265,8 +414,9 @@ class QuestionEngineService {
     useCompanionStore.getState().setEmotion('thinking');
     this.notify();
 
-    // 1. Silently record question answer in UserProfile backend
+    // 1. Silently record question answer in UserProfile backend + Enterprise AI context
     userProfileService.recordQuestionAction(qId, 'answered', optionKey, answerText);
+    const backendRespondPromise = this.recordBackendInteraction('answered', answerText);
 
     // 2. Analyze sentiment of user response
     const sentimentRes = analyzeSentimentLocal(answerText);
@@ -306,22 +456,22 @@ class QuestionEngineService {
       store.triggerAction('speak', 3000);
     }
 
-    // 4. Generate empathetic, conversational follow-up via Groq AI
+    // 4. Generate empathetic, conversational follow-up via Enterprise Backend or Groq AI
     try {
+      const backendFollowup = await backendRespondPromise;
       const apiKey = store.groqApiKey;
       const model = store.groqModel || 'qwen/qwen3.8-27b';
       const userLang = userProfileService.getActiveProfile().preferredLanguage;
 
-      const followUpPrompt = `You are VCamp, a warm, supportive, intelligent AI desktop companion.
+      let reply = backendFollowup?.followup_reply || '';
+      if (!reply && apiKey) {
+        const followUpPrompt = `You are VCamp, a warm, supportive, intelligent AI desktop companion.
 The user just answered a workplace check-in question.
 Question: "${qText}" (Category: ${qCategory})
 User's Answer: "${answerText}"
 Preferred Language: ${userLang} (Respond naturally in Tamil, English, or Tanglish matching user tone).
 
 Provide a brief, genuine, conversational 1-2 sentence empathetic reply acknowledging their response. If appropriate, offer a short encouraging note or thoughtful reflection. Do not repeat the question word for word.`;
-
-      let reply = '';
-      if (apiKey) {
         const groqRes = await sendGroqChatMessage({
           apiKey,
           model,
@@ -329,8 +479,8 @@ Provide a brief, genuine, conversational 1-2 sentence empathetic reply acknowled
           messages: [{ id: 'ans_1', role: 'user', content: answerText, timestamp: Date.now() }],
         });
         reply = groqRes.content;
-      } else {
-        reply = `Thank you for sharing! I've noted that for your daily wellbeing pacing. Take care!`;
+      } else if (!reply) {
+        reply = `Thank you for sharing! I've noted that for your daily pacing. Take care!`;
       }
 
       this.assistantFollowUp = reply;
@@ -362,6 +512,7 @@ Provide a brief, genuine, conversational 1-2 sentence empathetic reply acknowled
   public skip() {
     if (this.currentQuestion) {
       userProfileService.recordQuestionAction(this.currentQuestion.id, 'skipped');
+      this.recordBackendInteraction('skipped');
     }
     this.dismiss();
   }
@@ -369,6 +520,7 @@ Provide a brief, genuine, conversational 1-2 sentence empathetic reply acknowled
   public snooze(minutes: number = 2) {
     if (this.currentQuestion) {
       userProfileService.recordQuestionAction(this.currentQuestion.id, 'postponed');
+      this.recordBackendInteraction('snoozed');
     }
     this.dismiss();
     // Postpone next trigger by specified minutes (default 2m during testing)
@@ -377,7 +529,11 @@ Provide a brief, genuine, conversational 1-2 sentence empathetic reply acknowled
   }
 
   public dismiss() {
+    if (this.currentQuestion && !this.assistantFollowUp) {
+      this.recordBackendInteraction('dismissed');
+    }
     this.currentQuestion = null;
+    this.currentBackendMeta = null;
     this.assistantFollowUp = null;
     this.isThinking = false;
     useCompanionStore.getState().setEmotion('neutral');

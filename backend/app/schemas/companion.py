@@ -1,12 +1,37 @@
-from pydantic import BaseModel, Field
-from typing import Optional
+import re
 from datetime import datetime
+from typing import Optional
+from pydantic import BaseModel, Field, field_validator
+
+ALLOWED_AVATAR_IDS = {"sheru_bhai", "athletic_women", "athletic_man", "vcamp_robot"}
+NICKNAME_REGEX = re.compile(r"^[A-Za-z0-9 _'.-]+$")
+
+
+def validate_safe_nickname(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = " ".join(value.strip().split())
+    if len(cleaned) < 2 or len(cleaned) > 30:
+        raise ValueError("Nickname must be between 2 and 30 characters")
+    if not NICKNAME_REGEX.match(cleaned):
+        raise ValueError("Nickname may contain only letters, numbers, spaces, hyphens, underscores, periods, and apostrophes")
+    return cleaned
+
+
+def validate_safe_avatar_id(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = value.strip().lower()
+    if cleaned not in ALLOWED_AVATAR_IDS:
+        raise ValueError(f"Unsupported avatar ID '{cleaned}'. Allowed: {', '.join(sorted(ALLOWED_AVATAR_IDS))}")
+    return cleaned
 
 
 class CompanionProfileResponse(BaseModel):
     id: int
     employee_id: int
     companion_name: str
+    nickname: Optional[str] = None
     personality_tone: str
     active_language: str
     selected_voice: str
@@ -15,7 +40,8 @@ class CompanionProfileResponse(BaseModel):
     auto_speak: bool
     robot_size: str
     system_prompt: Optional[str] = None
-    selected_character_id: str = "vcamp_robot"
+    selected_character_id: str = "sheru_bhai"
+    selected_avatar: Optional[str] = None
     character_settings_json: Optional[str] = None
     ai_provider: str = "groq"
     ai_model: str = "llama-3.3-70b-versatile"
@@ -36,6 +62,7 @@ class CompanionProfileResponse(BaseModel):
 
 class CompanionProfileUpdate(BaseModel):
     companion_name: Optional[str] = None
+    nickname: Optional[str] = None
     personality_tone: Optional[str] = None
     active_language: Optional[str] = None
     selected_voice: Optional[str] = None
@@ -45,6 +72,7 @@ class CompanionProfileUpdate(BaseModel):
     robot_size: Optional[str] = None
     system_prompt: Optional[str] = None
     selected_character_id: Optional[str] = None
+    selected_avatar: Optional[str] = None
     character_settings_json: Optional[str] = None
     ai_provider: Optional[str] = None
     ai_model: Optional[str] = None
@@ -55,6 +83,16 @@ class CompanionProfileUpdate(BaseModel):
     quiet_hours_enabled: Optional[bool] = None
     quiet_hours_start: Optional[str] = None
     quiet_hours_end: Optional[str] = None
+
+    @field_validator("companion_name", "nickname")
+    @classmethod
+    def check_nickname(cls, v: Optional[str]) -> Optional[str]:
+        return validate_safe_nickname(v)
+
+    @field_validator("selected_character_id", "selected_avatar")
+    @classmethod
+    def check_avatar(cls, v: Optional[str]) -> Optional[str]:
+        return validate_safe_avatar_id(v)
 
 
 class CompanionModelAssetResponse(BaseModel):

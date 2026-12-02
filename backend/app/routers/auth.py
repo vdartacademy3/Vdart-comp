@@ -26,13 +26,23 @@ def register(request: RegisterRequest, db: Session = Depends(get_db)):
     is_first_user = db.query(Employee).count() == 0
     assigned_role = EmployeeRole.SUPER_ADMIN if is_first_user else EmployeeRole.EMPLOYEE
 
+    clean_emp_code = request.employee_code.strip() if request.employee_code and request.employee_code.strip() else None
+    if clean_emp_code and db.query(Employee).filter(Employee.employee_code == clean_emp_code).first():
+        raise HTTPException(status_code=400, detail="Employee ID is already registered")
+
+    now = datetime.utcnow()
     new_emp = Employee(
         email=request.email,
         username=request.username,
         full_name=request.full_name,
         hashed_password=hashed,
         role=assigned_role,
+        employee_code=clean_emp_code,
         department=request.department or "Engineering",
+        team=request.team.strip() if request.team and request.team.strip() else None,
+        project=request.project.strip() if request.project and request.project.strip() else None,
+        attendance_status=(request.attendance_status.strip() if request.attendance_status and request.attendance_status.strip() else "Active"),
+        last_activity=now,
     )
     db.add(new_emp)
     db.commit()
@@ -58,11 +68,14 @@ def register(request: RegisterRequest, db: Session = Depends(get_db)):
     return TokenResponse(
         access_token=token,
         employee_id=new_emp.id,
+        employee_code=new_emp.employee_code,
         email=new_emp.email,
         username=new_emp.username,
         full_name=new_emp.full_name,
         role=new_emp.role,
         department=new_emp.department,
+        team=new_emp.team,
+        project=new_emp.project,
     )
 
 
@@ -84,6 +97,7 @@ def login(request: LoginRequest, db: Session = Depends(get_db)):
     if not employee.is_active:
         raise HTTPException(status_code=400, detail="Account is deactivated")
 
+    employee.last_activity = datetime.utcnow()
     companion_service.get_or_create_profile(db, employee)
 
     token = create_access_token(
@@ -103,11 +117,14 @@ def login(request: LoginRequest, db: Session = Depends(get_db)):
     return TokenResponse(
         access_token=token,
         employee_id=employee.id,
+        employee_code=employee.employee_code,
         email=employee.email,
         username=employee.username,
         full_name=employee.full_name,
         role=employee.role,
         department=employee.department,
+        team=employee.team,
+        project=employee.project,
     )
 
 

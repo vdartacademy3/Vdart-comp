@@ -1,4 +1,5 @@
 import { useCompanionStore } from '../stores/companionStore';
+import { companionMovementController } from './companionMovementController';
 
 export interface DesktopBounds {
   x: number;
@@ -152,6 +153,11 @@ class DesktopMovementService {
       const u4 = await listen<{ x: number; y: number }>('vcamp:window-moved', (event) => {
         this.currentX = Math.round(event.payload.x);
         this.currentY = Math.round(event.payload.y);
+        // Only sync drag updates if physics loop isn't driving active locomotion
+        const phyState = companionMovementController.getState();
+        if (phyState === 'IDLE' || phyState === 'DANCING' || phyState === 'TALKING' || phyState === 'INTERACTING') {
+          companionMovementController.syncDraggedPosition(this.currentX, this.currentY);
+        }
         this.savePosition(this.currentX, this.currentY);
         this.notify();
       });
@@ -185,14 +191,26 @@ class DesktopMovementService {
   }
 
   public getMode(): MovementMode {
+    const phyState = companionMovementController.getState();
+    if (phyState === 'WALKING') return this.directionX < 0 ? 'walk_left' : 'walk_right';
+    if (phyState === 'RUNNING') return 'run';
+    if (phyState === 'JUMPING' || phyState === 'FALLING') return 'jump';
     return this.activeMode;
   }
 
   public getPosition(): { x: number; y: number } {
+    const phyState = companionMovementController.getState();
+    if (phyState !== 'IDLE') {
+      return companionMovementController.getPosition();
+    }
     return { x: this.currentX, y: this.currentY };
   }
 
   public getDirection(): number {
+    const phyState = companionMovementController.getState();
+    if (phyState === 'WALKING' || phyState === 'RUNNING') {
+      return companionMovementController.getDirection();
+    }
     return this.directionX;
   }
 
@@ -542,6 +560,7 @@ class DesktopMovementService {
   // Stop all active movement
   public async stopMovement() {
     this.activeMode = 'idle';
+    companionMovementController.stop();
     useCompanionStore.getState().triggerAction('idle');
     useCompanionStore.getState().setJumpState({ isJumping: false, progress: 0 });
 

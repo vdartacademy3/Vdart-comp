@@ -1,8 +1,9 @@
 import json
-import shutil
+import sqlite3
 from datetime import datetime
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models.user import Employee, AuditLog
@@ -19,11 +20,18 @@ QUESTIONS_FILE = Path(__file__).resolve().parent.parent.parent.parent / "data" /
 
 @router.get("/health")
 def system_health(db: Session = Depends(get_db)):
+    db_status = "connected"
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Database healthcheck failed")
     return {
         "status": "healthy",
+        "environment": settings.ENVIRONMENT,
         "platform": settings.PROJECT_NAME,
         "version": settings.VERSION,
-        "database": "connected",
+        "database": db_status,
+        "db_dialect": "sqlite" if settings.DATABASE_URL.startswith("sqlite") else "postgresql",
         "ai_provider": settings.AI_PROVIDER,
         "groq_model": settings.GROQ_MODEL,
         "whisper_model": settings.GROQ_WHISPER_MODEL,
@@ -108,14 +116,26 @@ def export_personal_data(
 def create_database_backup(
     current_employee: Employee = Depends(require_admin),
 ):
-    """Creates a local SQLite database backup in the configured backup directory."""
+    """Creates an atomic SQLite backup in development or reports managed PostgreSQL PITR status in production."""
+    stamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    if not settings.DATABASE_URL.startswith("sqlite"):
+        return {
+            "mode": "postgresql_managed",
+            "status": "Backups are handled via managed PostgreSQL snapshots / pg_dump automation (see BACKUP_AND_RECOVERY.md).",
+            "requested_at": stamp,
+        }
     db_path = settings.DATA_DIR / "vcamp_enterprise.db"
     if not db_path.exists():
         raise HTTPException(status_code=404, detail="SQLite database file not found")
-    stamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
     dest = settings.BACKUP_DIR / f"vcamp_backup_{stamp}.db"
-    shutil.copy2(db_path, dest)
-    return {"backup_file": dest.name, "created_at": stamp}
+    src_conn = sqlite3.connect(str(db_path))
+    dst_conn = sqlite3.connect(str(dest))
+    try:
+        src_conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+        src_conn.close()
+    return {"mode": "sqlite", "backup_file": dest.name, "created_at": stamp, "size_bytes": dest.stat().st_size}
 
 
 @router.get("/questions")

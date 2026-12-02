@@ -32,11 +32,21 @@ class QuestionInteraction(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     employee_id = Column(Integer, ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True)
+    category_id = Column(Integer, ForeignKey("question_categories.id", ondelete="SET NULL"), nullable=True, index=True)
+    question_reference_id = Column(Integer, ForeignKey("question_references.id", ondelete="SET NULL"), nullable=True, index=True)
+    generated_question_id = Column(Integer, ForeignKey("generated_questions.id", ondelete="SET NULL"), nullable=True, index=True)
     question_key = Column(String(100), nullable=False, index=True)
     question_text = Column(Text, nullable=False)
-    trigger_context = Column(String(50), default="general")  # workload, motivation, frustration, positive, checkin
-    status = Column(String(20), nullable=False, default="asked")  # asked, answered, skipped, snoozed
+    generated_question = Column(Text, nullable=True)
+    generation_source = Column(String(40), nullable=True, default="ai")
+    model_provider = Column(String(40), nullable=True)
+    model_name = Column(String(120), nullable=True)
+    generation_confidence = Column(Float, nullable=True)
+    trigger_context = Column(String(50), default="general")  # category slug or context
+    status = Column(String(20), nullable=False, default="asked")  # asked, answered, skipped, snoozed, dismissed
+    response_status = Column(String(30), nullable=True)
     answer_text = Column(Text, nullable=True)
+    followup_generated = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
 

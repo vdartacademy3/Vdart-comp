@@ -160,7 +160,12 @@ def get_sentiment_analytics(
       with k-anonymity threshold suppression and zero private transcript exposure.
     """
     is_org_allowed = current_employee.role in [EmployeeRole.ADMIN, EmployeeRole.SUPER_ADMIN]
-    effective_scope = "organization" if (scope == "organization" and is_org_allowed) else "personal"
+    if scope == "organization" and not is_org_allowed:
+        raise HTTPException(
+            status_code=403,
+            detail="Organization-wide HR analytics are restricted to HR and Administrator roles",
+        )
+    effective_scope = "organization" if scope == "organization" else "personal"
 
     base_query = db.query(SentimentPrediction).filter(SentimentPrediction.is_deleted == False)
     if effective_scope == "personal":

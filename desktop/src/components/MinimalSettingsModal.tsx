@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuthStore } from '../stores/authStore';
 import { useCompanionStore } from '../stores/companionStore';
+import { useDesktopStore } from '../stores/desktopStore';
 import {
   X,
   User,
@@ -9,13 +10,27 @@ import {
   Volume2,
   Languages,
   Users,
+  Sliders,
+  Bot,
+  Pause,
+  Play,
 } from 'lucide-react';
+import {
+  get_autostart_enabled,
+  set_always_on_top,
+  set_autostart_enabled,
+  set_native_animation_paused,
+} from '../services/tauriHelpers';
 
 interface MinimalSettingsModalProps {
   onClose: () => void;
+  onOpenAdvancedSettings?: () => void;
 }
 
-export const MinimalSettingsModal: React.FC<MinimalSettingsModalProps> = ({ onClose }) => {
+export const MinimalSettingsModal: React.FC<MinimalSettingsModalProps> = ({
+  onClose,
+  onOpenAdvancedSettings,
+}) => {
   const { employee, logout } = useAuthStore();
   const {
     speechRate,
@@ -28,6 +43,15 @@ export const MinimalSettingsModal: React.FC<MinimalSettingsModalProps> = ({ onCl
     setIsDashboardOpen,
     setActiveDashboardTab,
   } = useCompanionStore();
+  const { isAnimationPaused, setAnimationPaused, settings, updateSettings } = useDesktopStore();
+  const [autostartReady, setAutostartReady] = useState(false);
+
+  useEffect(() => {
+    void get_autostart_enabled().then((val) => {
+      updateSettings({ startWithWindows: val });
+      setAutostartReady(true);
+    });
+  }, []);
 
   const handleLogout = async () => {
     await logout();
@@ -79,9 +103,7 @@ export const MinimalSettingsModal: React.FC<MinimalSettingsModalProps> = ({ onCl
               </span>
             </div>
             <p className="text-xs font-semibold text-vcamp-text truncate">{employee.full_name}</p>
-            <p className="text-[10px] text-vcamp-muted truncate">
-              {employee.email} • {employee.department}
-            </p>
+            <p className="text-[10px] text-vcamp-muted truncate">{employee.email}</p>
           </div>
         )}
 
@@ -141,9 +163,82 @@ export const MinimalSettingsModal: React.FC<MinimalSettingsModalProps> = ({ onCl
               ))}
             </div>
           </div>
+          <div className="pt-2 border-t border-vcamp-border space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-vcamp-text flex items-center gap-1.5 font-medium">
+                <Bot className="w-3.5 h-3.5 text-vcamp-primary" />
+                Autonomous Behavior
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.autonomousEnabled}
+                onChange={(e) => updateSettings({ autonomousEnabled: e.target.checked })}
+                className="accent-vcamp-primary w-3.5 h-3.5 cursor-pointer"
+              />
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span className="text-vcamp-text font-medium">Always on Top</span>
+              <input
+                type="checkbox"
+                checked={settings.alwaysOnTop}
+                onChange={(e) => {
+                  const val = e.target.checked;
+                  updateSettings({ alwaysOnTop: val });
+                  void set_always_on_top(val);
+                }}
+                className="accent-vcamp-primary w-3.5 h-3.5 cursor-pointer"
+              />
+            </div>
+
+            {autostartReady && (
+              <div className="flex items-center justify-between">
+                <span className="text-vcamp-text font-medium">Start with Windows</span>
+                <input
+                  type="checkbox"
+                  checked={settings.startWithWindows}
+                  onChange={(e) => {
+                    const val = e.target.checked;
+                    void set_autostart_enabled(val).then((actual) =>
+                      updateSettings({ startWithWindows: actual })
+                    );
+                  }}
+                  className="accent-vcamp-primary w-3.5 h-3.5 cursor-pointer"
+                />
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="space-y-2">
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const next = !isAnimationPaused;
+                setAnimationPaused(next);
+                void set_native_animation_paused(next);
+              }}
+              className="py-2 px-2 rounded-xl bg-white hover:bg-slate-50 border border-vcamp-border text-vcamp-text font-medium flex items-center justify-center gap-1 text-[11px]"
+            >
+              {isAnimationPaused ? <Play className="w-3 h-3 text-vcamp-primary" /> : <Pause className="w-3 h-3 text-vcamp-primary" />}
+              <span>{isAnimationPaused ? 'Resume' : 'Pause'}</span>
+            </button>
+            {onOpenAdvancedSettings && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenAdvancedSettings();
+                }}
+                className="py-2 px-2 rounded-xl bg-vcamp-secondary hover:bg-blue-100 border border-blue-200 text-vcamp-primary font-semibold flex items-center justify-center gap-1 text-[11px]"
+              >
+                <Sliders className="w-3 h-3" />
+                <span>Full Settings</span>
+              </button>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={() => {
@@ -153,20 +248,20 @@ export const MinimalSettingsModal: React.FC<MinimalSettingsModalProps> = ({ onCl
             className="w-full py-2 px-3 rounded-xl bg-vcamp-secondary hover:bg-blue-100 border border-blue-200 text-vcamp-primary font-semibold flex items-center justify-center gap-1.5 text-xs"
           >
             <Users className="w-3.5 h-3.5" />
-            <span>Open 3D Character Studio</span>
+            <span>Customize Avatar</span>
           </button>
 
           <button
             type="button"
             onClick={() => {
-              setActiveDashboardTab('overview');
+              setActiveDashboardTab('companion');
               setIsDashboardOpen(true);
               onClose();
             }}
             className="w-full py-2 px-3 rounded-xl bg-white hover:bg-slate-50 border border-vcamp-border text-vcamp-text font-medium flex items-center justify-center gap-1.5 text-xs"
           >
             <Maximize2 className="w-3.5 h-3.5 text-vcamp-primary" />
-            <span>Open Full Workspace</span>
+            <span>My Companion</span>
           </button>
 
           <button

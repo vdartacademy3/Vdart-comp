@@ -1,5 +1,14 @@
+/// <reference types="vite/client" />
+const CONFIGURED_URL = (
+  (import.meta.env.VCAMP_API_BASE_URL as string | undefined) ||
+  import.meta.env.VITE_API_BASE_URL ||
+  import.meta.env.VITE_BACKEND_URL ||
+  ''
+)
+  .trim()
+  .replace(/\/+$/, '');
 const DEFAULT_BACKEND_URL =
-  ((import.meta as any).env?.VITE_BACKEND_URL as string) || 'http://127.0.0.1:8000/api';
+  CONFIGURED_URL || (import.meta.env.PROD ? '' : 'http://127.0.0.1:8000/api');
 
 const BACKEND_URL_KEY = 'vcamp_backend_url';
 const TOKEN_KEY = 'vcamp_auth_token';
@@ -68,7 +77,13 @@ class ApiClient {
       headers['Authorization'] = `Bearer ${token}`;
     }
 
-    const url = `${this.getBaseUrl()}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+    const base = this.getBaseUrl();
+    if (!base) {
+      throw new Error(
+        'Backend API URL is not configured for production. Set VITE_API_BASE_URL when building or configure Server URL in Settings.'
+      );
+    }
+    const url = `${base}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
     const response = await fetch(url, {
       ...options,
       headers,

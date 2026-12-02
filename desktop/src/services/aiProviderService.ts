@@ -80,13 +80,36 @@ export function saveAIBaseUrl(url: string): void {
 function buildOfflineContextualReply(
   userText: string,
   lang: 'ta' | 'en' | 'tanglish',
-  sentiment: string
+  sentiment: string,
+  companionNickname: string = 'VCamp'
 ): string {
+  const nick = companionNickname.trim() || 'VCamp';
   const lower = userText.toLowerCase();
-  if (/\b(hi|hello|hey|vanakkam|வணக்கம்)\b/i.test(lower)) {
-    if (lang === 'ta') return 'வணக்கம்! இன்று உங்கள் பணிகளில் நான் எப்படி உதவ முடியும்?';
-    if (lang === 'tanglish') return 'Vanakkam! Innaiku ungalukku naan epdi help panna mudiyum?';
-    return 'Hello! How can I assist you with your tasks today?';
+  if (/\b(dance|groove|boogie|party|celebrate)\b/i.test(lower)) {
+    return 'Putting on my groove moves right now! Watch this dance sequence.';
+  }
+  if (/\b(laugh hard|hard laugh|hilarious|crack up|rofl|lmao)\b/i.test(lower)) {
+    return 'Hahaha, that really cracked me up!';
+  }
+  if (/\b(laugh|joke|funny|haha|lol)\b/i.test(lower)) {
+    return 'Haha, glad to share a good laugh with you!';
+  }
+  if (/\b(jump|leap|hop)\b/i.test(lower)) {
+    return 'Here goes an energetic running jump!';
+  }
+  if (/\b(walk|stroll)\b/i.test(lower)) {
+    return 'Taking a steady walk right here in the workspace.';
+  }
+  if (/\b(run|sprint|jog)\b/i.test(lower)) {
+    return 'Picking up the pace with a full run!';
+  }
+  if (/\b(punch|push|knock\s*down|knockdown)\b/i.test(lower)) {
+    return 'Executing that action sequence right now—and recovering smoothly back to Ready pose!';
+  }
+  if (/\b(hi|hello|hey|wave|vanakkam|வணக்கம்)\b/i.test(lower)) {
+    if (lang === 'ta') return `வணக்கம்! நான் ${nick}. இன்று உங்கள் பணிகளில் நான் எப்படி உதவ முடியும்?`;
+    if (lang === 'tanglish') return `Vanakkam! Naan ${nick}. Innaiku ungalukku epdi help panna mudiyum?`;
+    return `Hello! I'm ${nick} — waving hi! How can I assist you with your tasks today?`;
   }
   if (sentiment === 'stressed' || sentiment === 'tired' || /\b(workload|deadline|busy|pressure)\b/i.test(lower)) {
     if (lang === 'ta') return 'பணிச்சுமை அதிகமாக இருந்தால், முதலில் முக்கியமான பணிகளை வரிசைப்படுத்தலாம். சிறிய இடைவெளி எடுத்துக்கொள்ளுங்கள்.';
@@ -108,22 +131,24 @@ export async function generateCompanionReply(options: {
   apiKey: string;
   model: string;
   systemPrompt: string;
+  companionNickname?: string;
   messages: ChatMessage[];
   detectedSentiment: string;
 }): Promise<{ content: string; language: 'ta' | 'en' | 'tanglish'; providerUsed: string }> {
   const lastMsg = options.messages[options.messages.length - 1]?.content || '';
   const detectedLang = detectLanguage(lastMsg);
+  const nick = (options.companionNickname || 'VCamp').trim() || 'VCamp';
 
   if (options.provider === 'offline' || (options.provider === 'groq' && !options.apiKey.trim())) {
     return {
-      content: buildOfflineContextualReply(lastMsg, detectedLang, options.detectedSentiment),
+      content: buildOfflineContextualReply(lastMsg, detectedLang, options.detectedSentiment, nick),
       language: detectedLang,
       providerUsed: 'offline',
     };
   }
 
   const personalizedContext = userProfileService.generatePersonalizedContext();
-  const safeSystemPrompt = `${options.systemPrompt}\n${personalizedContext}\n\nSafety: Do not propose executing unrestricted OS commands. Keep replies clear and concise.`;
+  const safeSystemPrompt = `Your personal companion nickname chosen by the user is "${nick}".\n${options.systemPrompt}\n${personalizedContext}\n\nSafety: Do not propose executing unrestricted OS commands. Keep replies clear and concise.`;
 
   const formattedMessages = [
     { role: 'system', content: safeSystemPrompt },
@@ -177,7 +202,7 @@ export async function generateCompanionReply(options: {
     // Graceful recovery if network/provider fails transiently
     if (options.provider !== 'groq' || !options.apiKey.trim()) {
       return {
-        content: buildOfflineContextualReply(lastMsg, detectedLang, options.detectedSentiment),
+        content: buildOfflineContextualReply(lastMsg, detectedLang, options.detectedSentiment, nick),
         language: detectedLang,
         providerUsed: 'offline_recovery',
       };

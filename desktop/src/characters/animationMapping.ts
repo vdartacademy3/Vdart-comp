@@ -10,8 +10,10 @@ export interface CanonicalStateMeta {
   expectedAction: string;
   defaultMode: AnimationPlaybackMode;
   defaultPriority: number;
-  /** Number of loops before returning to IDLE when triggered via chat/AI intent (undefined = continuous loop until stopped). */
+  /** Number of loops when triggered via chat/AI intent or action button (undefined = continuous loop until stopped). */
   interactiveLoops?: number;
+  /** Minimum display duration in seconds (holds final clamped pose if clip is shorter, e.g. Knockdown/Push). */
+  minHoldSec?: number;
   aliases: string[];
 }
 
@@ -31,7 +33,8 @@ export const CANONICAL_ANIMATION_STATES: CanonicalStateMeta[] = [
     defaultMode: 'loop',
     defaultPriority: 40,
     interactiveLoops: 2,
-    aliases: ['dance groove', 'dance', 'groove', 'dancing'],
+    minHoldSec: 4.0,
+    aliases: ['dance groove', 'dance victory', 'dance', 'groove', 'dancing'],
   },
   {
     state: 'JUMP',
@@ -39,7 +42,9 @@ export const CANONICAL_ANIMATION_STATES: CanonicalStateMeta[] = [
     expectedAction: 'jump_running',
     defaultMode: 'once',
     defaultPriority: 70,
-    aliases: ['jump running', 'running jump', 'jump'],
+    interactiveLoops: 4,
+    minHoldSec: 3.5,
+    aliases: ['jump running', 'running jump', 'jump full', 'jump'],
   },
   {
     state: 'KNOCKDOWN',
@@ -47,6 +52,7 @@ export const CANONICAL_ANIMATION_STATES: CanonicalStateMeta[] = [
     expectedAction: 'knockdown',
     defaultMode: 'once',
     defaultPriority: 95,
+    minHoldSec: 3.8,
     aliases: ['knockdown', 'knock down', 'fall', 'fall down'],
   },
   {
@@ -56,6 +62,7 @@ export const CANONICAL_ANIMATION_STATES: CanonicalStateMeta[] = [
     defaultMode: 'loop',
     defaultPriority: 45,
     interactiveLoops: 1,
+    minHoldSec: 4.2,
     aliases: ['laugh', 'laugh loop', 'chuckle'],
   },
   {
@@ -65,6 +72,7 @@ export const CANONICAL_ANIMATION_STATES: CanonicalStateMeta[] = [
     defaultMode: 'loop',
     defaultPriority: 48,
     interactiveLoops: 1,
+    minHoldSec: 4.5,
     aliases: ['laugh hard', 'laugh hard loop', 'laugh_hard', 'hard laugh', 'belly laugh'],
   },
   {
@@ -73,6 +81,8 @@ export const CANONICAL_ANIMATION_STATES: CanonicalStateMeta[] = [
     expectedAction: 'punch',
     defaultMode: 'once',
     defaultPriority: 80,
+    interactiveLoops: 4,
+    minHoldSec: 3.5,
     aliases: ['punch', 'jab', 'strike'],
   },
   {
@@ -81,6 +91,7 @@ export const CANONICAL_ANIMATION_STATES: CanonicalStateMeta[] = [
     expectedAction: 'push',
     defaultMode: 'once',
     defaultPriority: 75,
+    minHoldSec: 3.5,
     aliases: ['push', 'shove'],
   },
   {
@@ -89,7 +100,9 @@ export const CANONICAL_ANIMATION_STATES: CanonicalStateMeta[] = [
     expectedAction: 'run',
     defaultMode: 'loop',
     defaultPriority: 25,
-    aliases: ['run', 'run loop', 'sprint', 'jog'],
+    interactiveLoops: 5,
+    minHoldSec: 3.6,
+    aliases: ['run', 'run loop', 'jog fwd leanl loop quaternius', 'jog fwd leanl', 'sprint', 'jog'],
   },
   {
     state: 'TALK',
@@ -120,7 +133,9 @@ export const CANONICAL_ANIMATION_STATES: CanonicalStateMeta[] = [
     expectedAction: 'walk',
     defaultMode: 'loop',
     defaultPriority: 20,
-    aliases: ['walk', 'walk loop', 'walking', 'wander'],
+    interactiveLoops: 3,
+    minHoldSec: 3.3,
+    aliases: ['walk', 'walk loop', 'walk loop quaternius', 'walking', 'wander'],
   },
   {
     state: 'WAVE',
@@ -129,6 +144,7 @@ export const CANONICAL_ANIMATION_STATES: CanonicalStateMeta[] = [
     defaultMode: 'loop',
     defaultPriority: 42,
     interactiveLoops: 2,
+    minHoldSec: 3.4,
     aliases: ['wave', 'wave loop', 'greet', 'hello'],
   },
 ];
@@ -138,6 +154,89 @@ export const CANONICAL_STATE_META_MAP: Record<CanonicalAnimationState, Canonical
     acc[item.state] = item;
     return acc;
   }, {} as Record<CanonicalAnimationState, CanonicalStateMeta>);
+
+const UI_ACTION_TO_CANONICAL: Record<string, LogicalAnimationState> = {
+  idle: 'IDLE',
+  dance: 'DANCE',
+  dance_groove: 'DANCE',
+  walk: 'WALK',
+  run: 'RUN',
+  jump: 'JUMP',
+  jump_running: 'JUMP',
+  wave: 'WAVE',
+  greet: 'WAVE',
+  talk: 'TALK',
+  speak: 'TALK',
+  talkgesture: 'TALK_GESTURE',
+  talk_gesture: 'TALK_GESTURE',
+  talk_gestures: 'TALK_GESTURE',
+  laugh: 'LAUGH',
+  laughhard: 'LAUGH_HARD',
+  laugh_hard: 'LAUGH_HARD',
+  punch: 'PUNCH',
+  push: 'PUSH',
+  knockdown: 'KNOCKDOWN',
+  listen: 'LISTEN',
+  think: 'THINK',
+};
+
+/**
+ * Resolves UI action keys (e.g. "dance", "talkGesture", "laugh_hard", "WALK") to LogicalAnimationState.
+ */
+export function normalizeActionInput(action: string): LogicalAnimationState {
+  const cleaned = (action || '').trim();
+  if (!cleaned) return 'IDLE';
+  const upper = cleaned.toUpperCase();
+  if (upper in CANONICAL_STATE_META_MAP || upper === 'LISTEN' || upper === 'THINK') {
+    return upper as LogicalAnimationState;
+  }
+  const key = cleaned.toLowerCase().replace(/[\s-]+/g, '_');
+  if (key in UI_ACTION_TO_CANONICAL) {
+    return UI_ACTION_TO_CANONICAL[key];
+  }
+  const compact = key.replace(/_/g, '');
+  if (compact in UI_ACTION_TO_CANONICAL) {
+    return UI_ACTION_TO_CANONICAL[compact];
+  }
+  return resolveClipToCanonicalState(cleaned) || 'IDLE';
+}
+
+/**
+ * Returns smooth, pair-calibrated crossfade duration (seconds) between two canonical states.
+ */
+export function getTransitionFadeDuration(
+  fromState: CanonicalAnimationState,
+  toState: CanonicalAnimationState
+): number {
+  if (fromState === toState) return 0.16;
+  if (fromState === 'KNOCKDOWN' && toState === 'IDLE') return 0.42;
+  if (toState === 'PUNCH' || toState === 'PUSH' || toState === 'JUMP' || toState === 'KNOCKDOWN') {
+    return 0.14;
+  }
+  if (fromState === 'PUNCH' || fromState === 'PUSH' || fromState === 'JUMP') {
+    return 0.28;
+  }
+  if (
+    (fromState === 'IDLE' && toState === 'WALK') ||
+    (fromState === 'WALK' && toState === 'IDLE')
+  ) {
+    return 0.24;
+  }
+  if (
+    (fromState === 'WALK' && toState === 'RUN') ||
+    (fromState === 'RUN' && toState === 'WALK')
+  ) {
+    return 0.18;
+  }
+  if (
+    (fromState === 'TALK' && toState === 'TALK_GESTURE') ||
+    (fromState === 'TALK_GESTURE' && toState === 'TALK')
+  ) {
+    return 0.22;
+  }
+  if (toState === 'DANCE' || fromState === 'DANCE') return 0.28;
+  return 0.24;
+}
 
 /**
  * Normalizes a GLB animation clip name or filename action token by stripping
@@ -230,8 +329,16 @@ export function resolveBehaviorToState(
   }
 
   // Graceful fallback chain if a specific clip failed to load or is missing
-  if (logicalState === 'TALK_GESTURE' && availableStates.has('TALK')) {
-    return { targetState: 'TALK', isFallback: true, reason: 'Fallback from TALK_GESTURE to TALK' };
+  if (logicalState === 'TALK_GESTURE') {
+    if (availableStates.has('TALK')) {
+      return { targetState: 'TALK', isFallback: true, reason: 'Fallback from TALK_GESTURE to TALK' };
+    }
+    if (availableStates.has('WAVE')) {
+      return { targetState: 'WAVE', isFallback: true, reason: 'Fallback from TALK_GESTURE to WAVE' };
+    }
+  }
+  if (logicalState === 'TALK' && availableStates.has('WAVE')) {
+    return { targetState: 'WAVE', isFallback: true, reason: 'Fallback from TALK to WAVE' };
   }
   if (logicalState === 'LAUGH_HARD' && availableStates.has('LAUGH')) {
     return { targetState: 'LAUGH', isFallback: true, reason: 'Fallback from LAUGH_HARD to LAUGH' };
@@ -256,13 +363,39 @@ export function detectChatAnimationIntent(text: string): CanonicalAnimationState
   if (/\b(push|shove)\b/i.test(lower)) return 'PUSH';
   if (/\b(jump|leap|hop)\b/i.test(lower)) return 'JUMP';
   if (/\b(laugh hard|hard laugh|lmao|rofl|hilarious|crack up)\b/i.test(lower)) return 'LAUGH_HARD';
-  if (/\b(laugh|haha|hehe|lol|funny|giggle)\b/i.test(lower)) return 'LAUGH';
-  if (/\b(dance|groove|boogie|party)\b/i.test(lower)) return 'DANCE';
+  if (/\b(laugh|haha|hehe|lol|funny|giggle|joke)\b/i.test(lower)) return 'LAUGH';
+  if (/\b(dance|groove|boogie|party|celebrate)\b/i.test(lower)) return 'DANCE';
   if (/\b(sprint|run)\b/i.test(lower)) return 'RUN';
   if (/\b(walk|stroll)\b/i.test(lower)) return 'WALK';
-  if (/\b(wave|hi|hello|hey|vanakkam|வணக்கம்|good morning|good evening)\b/i.test(lower)) return 'WAVE';
+  if (/\b(wave|hi|hello|hey|bye|goodbye|vanakkam|வணக்கம்|good morning|good evening)\b/i.test(lower)) {
+    return 'WAVE';
+  }
 
   return null;
+}
+
+/**
+ * Selects the best character animation synchronized with a user prompt, AI reply text, and sentiment.
+ */
+export function resolveResponseAnimationAction(options: {
+  userText: string;
+  replyText: string;
+  sentiment?: string;
+}): CanonicalAnimationState {
+  const userIntent = detectChatAnimationIntent(options.userText);
+  if (userIntent) return userIntent;
+
+  const replyIntent = detectChatAnimationIntent(options.replyText);
+  if (replyIntent) return replyIntent;
+
+  const sent = (options.sentiment || '').toLowerCase();
+  if (sent === 'excited' || sent === 'happy') {
+    return options.replyText.length > 90 ? 'TALK_GESTURE' : 'WAVE';
+  }
+  if (options.replyText.length > 85 || /[!?]/.test(options.replyText)) {
+    return 'TALK_GESTURE';
+  }
+  return 'TALK';
 }
 
 /**

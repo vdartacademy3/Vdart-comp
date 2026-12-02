@@ -1,0 +1,59 @@
+name: VDart Companion Windows Installer Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: 'Live HTTPS Backend API Base URL (e.g., https://api.yourcompany.com/api)'
+        required: true
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-windows:
+    name: Build VDart Companion EXE & Setup Installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install Rust Stable Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo Dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - name: Run Rust Unit Tests
+        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
+
+      - name: Install Desktop NPM Dependencies & Build Windows Installers
+        shell: pwsh
+        env:
+          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VCAMP_API_BASE_URL }}
+          VCAMP_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VCAMP_API_BASE_URL }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if (-not $env:VITE_API_BASE_URL) {
+            Write-Error "VCAMP_API_BASE_URL repository variable or workflow api_base_url input is required for production builds."
+          }
+          & .\scripts\build_windows_installer.ps1 -ApiBaseUrl $env:VITE_API_BASE_URL
+
+      - name: Upload Windows Installer Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vdart-companion-windows-v1.0.0
+          path: |
+            release/VDart-Companion.exe
+            release/VDart-Companion-Setup.exe
+            release/VDart-Companion-Setup.msi
+            release/checksums.txt

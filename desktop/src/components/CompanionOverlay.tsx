@@ -1,17 +1,31 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { CompanionScene } from '../companion/CompanionScene';
 import { ChatWindow } from '../chat/ChatWindow';
 import { QuestionBubble } from '../companion/QuestionBubble';
 import { ReminderBubble } from '../companion/ReminderBubble';
 import { AuthModal } from './AuthModal';
 import { MinimalSettingsModal } from './MinimalSettingsModal';
+import { CompanionActionPanel } from './CompanionActionPanel';
+import { CompanionSettingsPanel } from './CompanionSettingsPanel';
+import { CompanionCloseModal } from './CompanionCloseModal';
 import { DashboardModal } from '../dashboard/DashboardModal';
 import { useCompanionStore } from '../stores/companionStore';
+import { useDesktopStore } from '../stores/desktopStore';
 import { useAuthStore } from '../stores/authStore';
 import { useResponsiveDimensions } from '../hooks/useResponsiveDimensions';
 import { reminderService, ReminderItem } from '../services/reminderService';
 import { questionEngineService } from '../services/questionEngineService';
 import { speechService } from '../services/speechService';
+import { companionMovementController } from '../services/companionMovementController';
+import { autonomousBehaviorEngine } from '../services/autonomousBehaviorEngine';
+import { desktopWindowDetector } from '../services/desktopWindowDetector';
+import { attendanceService } from '../services/attendanceService';
+import {
+  exit_vcamp_app,
+  hide_companion_window,
+  set_always_on_top,
+  set_native_animation_paused,
+} from '../services/tauriHelpers';
 import {
   MessageSquare,
   Minimize2,
@@ -28,6 +42,13 @@ import {
   Maximize2,
   LogOut,
   Users,
+  Gamepad2,
+  Pause,
+  Play,
+  Hand,
+  Music2,
+  Square,
+  ArrowUp,
 } from 'lucide-react';
 
 export const CompanionOverlay: React.FC = () => {
@@ -41,16 +62,30 @@ export const CompanionOverlay: React.FC = () => {
     setIsChatOpen,
     isDashboardOpen,
     setIsDashboardOpen,
+    setActiveDashboardTab,
     openCharacterStudio,
+    companionNickname,
     isRecording,
     isSpeaking,
   } = useCompanionStore();
+
+  const {
+    isCompanionVisible,
+    isAnimationPaused,
+    settings,
+    setCompanionVisible,
+    setAnimationPaused,
+    updateSettings,
+  } = useDesktopStore();
 
   const { isAuthenticated, employee, checkAuth, logout } = useAuthStore();
 
   const [isHovered, setIsHovered] = useState(false);
   const [activeAlert, setActiveAlert] = useState<ReminderItem | null>(null);
   const [isMinimalSettingsOpen, setIsMinimalSettingsOpen] = useState(false);
+  const [isCompanionSettingsOpen, setIsCompanionSettingsOpen] = useState(false);
+  const [isActionPanelOpen, setIsActionPanelOpen] = useState(false);
+  const [isCloseModalOpen, setIsCloseModalOpen] = useState(false);
   const [isQuestionActive, setIsQuestionActive] = useState(false);
   const [isRemindersOpen, setIsRemindersOpen] = useState(false);
   const [pendingReminders, setPendingReminders] = useState<ReminderItem[]>([]);
@@ -64,6 +99,9 @@ export const CompanionOverlay: React.FC = () => {
     {
       isAuthOpen: !isAuthenticated,
       isMinimalSettingsOpen,
+      isCompanionSettingsOpen,
+      isActionPanelOpen,
+      isCloseModalOpen,
       isContextMenuOpen: Boolean(contextMenuPos),
       isRemindersOpen,
     }
@@ -72,6 +110,45 @@ export const CompanionOverlay: React.FC = () => {
   const isTauri =
     typeof window !== 'undefined' &&
     Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+
+  const cleanupResources = useCallback(() => {
+    try {
+      speechService.stop();
+    } catch {}
+    autonomousBehaviorEngine.dispose();
+    companionMovementController.dispose();
+    desktopWindowDetector.clear();
+  }, []);
+
+  const handleExitApp = useCallback(async () => {
+    setContextMenuPos(null);
+    setIsCloseModalOpen(false);
+    await attendanceService.shutdownSession('shutdown');
+    cleanupResources();
+    await exit_vcamp_app();
+  }, [cleanupResources]);
+
+  const handleHideCompanion = useCallback(async () => {
+    setContextMenuPos(null);
+    setIsCloseModalOpen(false);
+    setIsActionPanelOpen(false);
+    setCompanionVisible(false);
+    companionMovementController.stop();
+    await hide_companion_window();
+  }, [setCompanionVisible]);
+
+  const handleTogglePause = useCallback(async () => {
+    const next = !isAnimationPaused;
+    setAnimationPaused(next);
+    await set_native_animation_paused(next);
+  }, [isAnimationPaused, setAnimationPaused]);
+
+  useEffect(() => {
+    companionMovementController.updateCompanionDimensions(
+      dimensions.windowWidth,
+      dimensions.windowHeight
+    );
+  }, [dimensions.windowWidth, dimensions.windowHeight]);
 
   useEffect(() => {
     checkAuth();
@@ -89,39 +166,82 @@ export const CompanionOverlay: React.FC = () => {
     window.addEventListener('click', handleOutsideClick);
     window.addEventListener('vcamp:open-dashboard', handleOpenDashboardEvent);
 
+    const tauriUnlistens: (() => void)[] = [];
+    if (isTauri) {
+      import('@tauri-apps/api/event')
+        .then(async ({ listen }) => {
+          tauriUnlistens.push(
+            await listen<{ visible: boolean }>('vcamp:companion-visibility', (evt) => {
+              setCompanionVisible(Boolean(evt.payload?.visible));
+            })
+          );
+          tauriUnlistens.push(
+            await listen('vcamp:pause-animation', () => {
+              setAnimationPaused(true);
+            })
+          );
+          tauriUnlistens.push(
+            await listen('vcamp:resume-animation', () => {
+              setAnimationPaused(false);
+            })
+          );
+          tauriUnlistens.push(
+            await listen('vcamp:open-settings', () => {
+              setCompanionVisible(true);
+              setIsCompanionSettingsOpen(true);
+            })
+          );
+          tauriUnlistens.push(
+            await listen<{ enabled: boolean }>('vcamp:autostart-changed', (evt) => {
+              updateSettings({ startWithWindows: Boolean(evt.payload?.enabled) });
+            })
+          );
+          tauriUnlistens.push(
+            await listen('vcamp:cleanup-before-exit', () => {
+              cleanupResources();
+            })
+          );
+        })
+        .catch(() => {});
+    }
+
     return () => {
       unsubAlert();
       unsubReminders();
       unsubQuestion();
       window.removeEventListener('click', handleOutsideClick);
       window.removeEventListener('vcamp:open-dashboard', handleOpenDashboardEvent);
+      tauriUnlistens.forEach((fn) => fn());
     };
-  }, []);
+  }, [isTauri, cleanupResources]);
 
-  const handleMinimizeToTray = async () => {
-    setContextMenuPos(null);
-    try {
-      if (isTauri) {
-        const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-        await getCurrentWebviewWindow().hide();
-      }
-    } catch {}
-  };
-
-  const handleExitApp = async () => {
-    try {
-      if (isTauri) {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('exit_vcamp');
-      }
-    } catch {}
-  };
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    void companionMovementController.initialize();
+    autonomousBehaviorEngine.start();
+    void set_always_on_top(settings.alwaysOnTop);
+    if (employee?.id) {
+      void attendanceService.startForEmployee(employee.id);
+    }
+    return () => {
+      autonomousBehaviorEngine.pause();
+    };
+  }, [isAuthenticated, employee?.id]);
 
   const handleToggleChat = () => {
     setContextMenuPos(null);
     setIsRemindersOpen(false);
     setIsMinimalSettingsOpen(false);
+    setIsActionPanelOpen(false);
     setIsChatOpen(!isChatOpen);
+  };
+
+  const handleToggleActionPanel = () => {
+    setContextMenuPos(null);
+    setIsRemindersOpen(false);
+    setIsMinimalSettingsOpen(false);
+    if (isChatOpen) setIsChatOpen(false);
+    setIsActionPanelOpen((prev) => !prev);
   };
 
   const handleToggleVoice = () => {
@@ -137,6 +257,12 @@ export const CompanionOverlay: React.FC = () => {
     if (isSleeping) {
       setIsSleeping(false);
       triggerAction('greet', 2000);
+      return;
+    }
+    if (settings.interactionBehavior === 'wave') {
+      companionMovementController.wave();
+    } else if (settings.interactionBehavior === 'action_panel') {
+      handleToggleActionPanel();
     } else {
       handleToggleChat();
     }
@@ -152,20 +278,22 @@ export const CompanionOverlay: React.FC = () => {
     <div
       data-tauri-drag-region
       className={`h-8 flex items-center justify-between px-1 cursor-move z-40 transition-opacity duration-200 select-none ${
-        isHovered || activeAlert || isRemindersOpen || isChatOpen ? 'opacity-100' : 'opacity-85'
+        isHovered || activeAlert || isRemindersOpen || isChatOpen || isActionPanelOpen
+          ? 'opacity-100'
+          : 'opacity-85'
       }`}
-      style={{ width: `${dimensions.robotWidth}px` }}
-      title="Drag to move companion • Right-click for menu"
+      style={{ width: `${Math.max(dimensions.robotWidth, 210)}px` }}
+      title="Drag to move companion • Double-click character for Actions • Right-click for menu"
     >
       <div
         data-tauri-drag-region
         className="flex items-center gap-1 px-2 py-0.5 rounded-full vcamp-pill text-[10px] text-vcamp-primary pointer-events-none"
       >
         <Move className="w-2.5 h-2.5" />
-        <span className="font-bold">VCamp</span>
+        <span className="font-bold truncate max-w-[64px]">{companionNickname}</span>
       </div>
 
-      <div className="flex items-center gap-0.5 vcamp-pill rounded-full px-1.5 py-0.5">
+      <div className="flex items-center gap-0.5 vcamp-pill rounded-full px-1 py-0.5">
         <button
           type="button"
           onClick={handleToggleChat}
@@ -181,6 +309,20 @@ export const CompanionOverlay: React.FC = () => {
 
         <button
           type="button"
+          onClick={handleToggleActionPanel}
+          data-testid="header-action-panel-btn"
+          className={`p-1 rounded transition-colors ${
+            isActionPanelOpen
+              ? 'text-vcamp-primary bg-vcamp-secondary'
+              : 'text-vcamp-muted hover:text-vcamp-primary'
+          }`}
+          title="Action Controls"
+        >
+          <Gamepad2 className="w-3 h-3" />
+        </button>
+
+        <button
+          type="button"
           onClick={handleToggleVoice}
           className={`p-1 rounded transition-colors ${
             isRecording ? 'text-vcamp-error bg-red-50' : 'text-vcamp-muted hover:text-vcamp-primary'
@@ -188,6 +330,20 @@ export const CompanionOverlay: React.FC = () => {
           title="Voice Input"
         >
           <Mic className="w-3 h-3" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void handleTogglePause()}
+          data-testid="header-pause-btn"
+          className={`p-1 rounded transition-colors ${
+            isAnimationPaused
+              ? 'text-amber-600 bg-amber-50'
+              : 'text-vcamp-muted hover:text-vcamp-primary'
+          }`}
+          title={isAnimationPaused ? 'Resume Animation' : 'Pause Animation'}
+        >
+          {isAnimationPaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
         </button>
 
         <button
@@ -214,28 +370,51 @@ export const CompanionOverlay: React.FC = () => {
           onClick={() => openCharacterStudio()}
           data-testid="header-character-studio-btn"
           className="p-1 text-vcamp-muted hover:text-vcamp-primary transition-colors rounded"
-          title="3D Character Studio"
+          title="Customize Avatar"
         >
           <Users className="w-3 h-3" />
         </button>
 
         <button
           type="button"
-          onClick={() => setIsDashboardOpen(true)}
+          onClick={() => setIsCompanionSettingsOpen(true)}
+          data-testid="header-settings-btn"
+          className="p-1 text-vcamp-muted hover:text-vcamp-primary transition-colors rounded"
+          title="Desktop Companion Settings"
+        >
+          <Sliders className="w-3 h-3" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveDashboardTab('companion');
+            setIsDashboardOpen(true);
+          }}
           data-testid="header-workspace-btn"
           className="p-1 text-vcamp-muted hover:text-vcamp-primary transition-colors rounded"
-          title="Open Full Workspace"
+          title="My Companion"
         >
           <Maximize2 className="w-3 h-3" />
         </button>
 
         <button
           type="button"
-          onClick={handleMinimizeToTray}
+          onClick={() => void handleHideCompanion()}
           className="p-1 text-vcamp-muted hover:text-vcamp-text transition-colors rounded"
-          title="Hide to System Tray"
+          title="Minimize to Tray"
         >
           <Minimize2 className="w-3 h-3" />
+        </button>
+
+        <button
+          type="button"
+          data-testid="companion-close-btn"
+          onClick={() => setIsCloseModalOpen(true)}
+          className="p-1 text-vcamp-muted hover:text-vcamp-error hover:bg-red-50 transition-colors rounded"
+          title="Hide or Exit VCamp"
+        >
+          <X className="w-3 h-3" />
         </button>
       </div>
     </div>
@@ -247,7 +426,7 @@ export const CompanionOverlay: React.FC = () => {
       className="relative shrink-0 flex items-center justify-center cursor-pointer select-none p-1"
       onClick={handleRobotClick}
       onContextMenu={handleRobotContextMenu}
-      title="Click to chat • Right-click for options"
+      title="Click to interact • Double-click for Actions • Right-click for menu"
     >
       {isRemindersOpen && (
         <div
@@ -310,12 +489,17 @@ export const CompanionOverlay: React.FC = () => {
         </div>
       )}
 
-      <CompanionScene />
+      <CompanionScene
+        onRobotClick={handleRobotClick}
+        onRobotDoubleClick={() => setIsActionPanelOpen((prev) => !prev)}
+      />
 
       <div className="absolute bottom-1 left-1/2 -translate-x-1/2 pointer-events-none z-30 whitespace-nowrap">
         <div
           className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold flex items-center gap-1.5 vcamp-pill transition-opacity duration-200 ${
-            isRecording
+            isAnimationPaused
+              ? 'text-amber-700 border-amber-200'
+              : isRecording
               ? 'text-vcamp-error border-red-200'
               : isSpeaking
               ? 'text-vcamp-primary border-blue-200'
@@ -328,7 +512,9 @@ export const CompanionOverlay: React.FC = () => {
               : 'opacity-0'
           }`}
         >
-          {isRecording
+          {isAnimationPaused
+            ? 'Paused'
+            : isRecording
             ? 'Listening...'
             : isSpeaking
             ? 'Speaking...'
@@ -336,9 +522,7 @@ export const CompanionOverlay: React.FC = () => {
             ? 'Resting'
             : state === 'thinking' || currentAction === 'think'
             ? 'Thinking...'
-            : employee
-            ? employee.full_name
-            : 'VCamp Active'}
+            : `${companionNickname} is ready`}
         </div>
       </div>
     </div>
@@ -354,13 +538,35 @@ export const CompanionOverlay: React.FC = () => {
 
   return (
     <div
-      className="w-full h-full relative flex flex-col justify-end select-none"
+      className={`w-full h-full relative flex flex-col justify-end select-none ${
+        !isTauri && !isCompanionVisible ? 'hidden' : ''
+      }`}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
     >
-      {isMinimalSettingsOpen && (
-        <MinimalSettingsModal onClose={() => setIsMinimalSettingsOpen(false)} />
+      {isCloseModalOpen && (
+        <CompanionCloseModal
+          companionNickname={companionNickname}
+          onHide={handleHideCompanion}
+          onExit={handleExitApp}
+          onCancel={() => setIsCloseModalOpen(false)}
+        />
       )}
+
+      {isCompanionSettingsOpen && (
+        <CompanionSettingsPanel
+          onClose={() => setIsCompanionSettingsOpen(false)}
+          onExitApp={handleExitApp}
+        />
+      )}
+
+      {isMinimalSettingsOpen && (
+        <MinimalSettingsModal
+          onClose={() => setIsMinimalSettingsOpen(false)}
+          onOpenAdvancedSettings={() => setIsCompanionSettingsOpen(true)}
+        />
+      )}
+
       <DashboardModal />
 
       {isTauri ? (
@@ -368,10 +574,13 @@ export const CompanionOverlay: React.FC = () => {
           {renderHeader()}
           <div className="flex items-end gap-3 w-full">
             {renderRobotViewport()}
-            {activeAlert && !isChatOpen && (
+            {isActionPanelOpen && !isChatOpen && (
+              <CompanionActionPanel onClose={() => setIsActionPanelOpen(false)} />
+            )}
+            {activeAlert && !isChatOpen && !isActionPanelOpen && (
               <ReminderBubble reminder={activeAlert} onClose={() => setActiveAlert(null)} />
             )}
-            {!activeAlert && isQuestionActive && !isChatOpen && (
+            {!activeAlert && isQuestionActive && !isChatOpen && !isActionPanelOpen && (
               <QuestionBubble onClose={() => setIsQuestionActive(false)} />
             )}
             {isChatOpen && (
@@ -386,10 +595,13 @@ export const CompanionOverlay: React.FC = () => {
           {renderHeader()}
           <div className="flex items-end gap-3">
             {renderRobotViewport()}
-            {activeAlert && !isChatOpen && (
+            {isActionPanelOpen && !isChatOpen && (
+              <CompanionActionPanel onClose={() => setIsActionPanelOpen(false)} />
+            )}
+            {activeAlert && !isChatOpen && !isActionPanelOpen && (
               <ReminderBubble reminder={activeAlert} onClose={() => setActiveAlert(null)} />
             )}
-            {!activeAlert && isQuestionActive && !isChatOpen && (
+            {!activeAlert && isQuestionActive && !isChatOpen && !isActionPanelOpen && (
               <QuestionBubble onClose={() => setIsQuestionActive(false)} />
             )}
             {isChatOpen && (
@@ -405,8 +617,8 @@ export const CompanionOverlay: React.FC = () => {
         <div
           className="fixed z-50 vcamp-card rounded-xl p-1.5 w-52 text-xs text-vcamp-text"
           style={{
-            left: `${Math.min(Math.max(contextMenuPos.x, 16), window.innerWidth - 224)}px`,
-            top: `${Math.min(Math.max(contextMenuPos.y - 260, 10), window.innerHeight - 310)}px`,
+            left: `${Math.min(Math.max(contextMenuPos.x, 12), window.innerWidth - 220)}px`,
+            top: `${Math.min(Math.max(contextMenuPos.y - 300, 8), window.innerHeight - 360)}px`,
           }}
           onClick={(e) => e.stopPropagation()}
         >
@@ -414,6 +626,66 @@ export const CompanionOverlay: React.FC = () => {
             <span>VDart Companion</span>
             {employee && <span className="text-vcamp-muted font-medium">{employee.role}</span>}
           </div>
+
+          <div className="grid grid-cols-4 gap-1 px-1 pb-1.5 mb-1 border-b border-vcamp-border">
+            <button
+              type="button"
+              onClick={() => {
+                companionMovementController.wave();
+                setContextMenuPos(null);
+              }}
+              className="flex flex-col items-center py-1 rounded-lg hover:bg-vcamp-secondary text-[9px] font-semibold"
+              title="Wave"
+            >
+              <Hand className="w-3 h-3 text-emerald-600" />
+              <span>Wave</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                companionMovementController.dance();
+                setContextMenuPos(null);
+              }}
+              className="flex flex-col items-center py-1 rounded-lg hover:bg-vcamp-secondary text-[9px] font-semibold"
+              title="Dance"
+            >
+              <Music2 className="w-3 h-3 text-pink-600" />
+              <span>Dance</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                companionMovementController.jump();
+                setContextMenuPos(null);
+              }}
+              className="flex flex-col items-center py-1 rounded-lg hover:bg-vcamp-secondary text-[9px] font-semibold"
+              title="Jump"
+            >
+              <ArrowUp className="w-3 h-3 text-purple-600" />
+              <span>Jump</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                companionMovementController.stop();
+                setContextMenuPos(null);
+              }}
+              className="flex flex-col items-center py-1 rounded-lg hover:bg-red-50 text-[9px] font-semibold text-vcamp-error"
+              title="Stop"
+            >
+              <Square className="w-3 h-3" />
+              <span>Stop</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleToggleActionPanel}
+            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-vcamp-secondary hover:text-vcamp-primary text-left"
+          >
+            <Gamepad2 className="w-3.5 h-3.5 text-vcamp-primary" />
+            <span>Action Controls</span>
+          </button>
 
           <button
             type="button"
@@ -427,13 +699,14 @@ export const CompanionOverlay: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              setActiveDashboardTab('companion');
               setIsDashboardOpen(true);
               setContextMenuPos(null);
             }}
             className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-vcamp-secondary hover:text-vcamp-primary text-left"
           >
             <Maximize2 className="w-3.5 h-3.5 text-vcamp-primary" />
-            <span>Full Workspace Mode</span>
+            <span>My Companion</span>
           </button>
 
           <button
@@ -446,7 +719,7 @@ export const CompanionOverlay: React.FC = () => {
             className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-vcamp-secondary hover:text-vcamp-primary text-left"
           >
             <Users className="w-3.5 h-3.5 text-vcamp-primary" />
-            <span>3D Character Studio</span>
+            <span>Customize Avatar</span>
           </button>
 
           <button
@@ -478,24 +751,40 @@ export const CompanionOverlay: React.FC = () => {
           <button
             type="button"
             onClick={() => {
-              setIsMinimalSettingsOpen(true);
+              void handleTogglePause();
+              setContextMenuPos(null);
+            }}
+            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-slate-100 text-left"
+          >
+            {isAnimationPaused ? (
+              <Play className="w-3.5 h-3.5 text-vcamp-primary" />
+            ) : (
+              <Pause className="w-3.5 h-3.5 text-vcamp-muted" />
+            )}
+            <span>{isAnimationPaused ? 'Resume Animation' : 'Pause Animation'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setIsCompanionSettingsOpen(true);
               setContextMenuPos(null);
             }}
             className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-slate-100 text-left"
           >
             <Sliders className="w-3.5 h-3.5 text-vcamp-muted" />
-            <span>Quick Preferences</span>
+            <span>Desktop Settings</span>
           </button>
 
           <div className="my-1 border-t border-vcamp-border" />
 
           <button
             type="button"
-            onClick={handleMinimizeToTray}
+            onClick={() => void handleHideCompanion()}
             className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-slate-100 text-left"
           >
             <Minimize2 className="w-3.5 h-3.5 text-vcamp-muted" />
-            <span>Minimize to Tray</span>
+            <span>Hide to Tray</span>
           </button>
 
           <button
@@ -512,7 +801,7 @@ export const CompanionOverlay: React.FC = () => {
 
           <button
             type="button"
-            onClick={handleExitApp}
+            onClick={() => void handleExitApp()}
             className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-red-50 text-vcamp-error text-left"
           >
             <Power className="w-3.5 h-3.5" />

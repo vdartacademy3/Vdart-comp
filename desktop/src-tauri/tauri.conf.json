@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "VCamp",
+  "productName": "VDart Companion",
   "version": "1.0.0",
-  "identifier": "com.vcamp.desktop",
+  "identifier": "com.vdart.vcamp",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "VCamp",
+        "title": "VDart Companion",
         "label": "main",
         "width": 480,
         "height": 620,
@@ -21,6 +21,7 @@
         "transparent": true,
         "decorations": false,
         "alwaysOnTop": true,
+        "skipTaskbar": true,
         "shadow": false,
         "visible": true
       }
@@ -31,7 +32,9 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis", "msi"],
+    "publisher": "VDart",
+    "shortDescription": "VDart Companion (VCamp) Desktop AI Companion & Automatic Attendance Agent",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

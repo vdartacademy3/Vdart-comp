@@ -20,6 +20,20 @@ from .sentiment import (
 )
 from .reminder import ReminderCreate, ReminderUpdate, ReminderResponse
 from .evaluation import EvaluationRunRequest, EvaluationResponse
+from .question import (
+    QuestionCategoryCreate,
+    QuestionCategoryUpdate,
+    QuestionCategoryResponse,
+    QuestionReferenceCreate,
+    QuestionReferenceUpdate,
+    QuestionReferenceResponse,
+    QuestionUploadPreviewResponse,
+    QuestionUploadBatchResponse,
+    QuestionRespondRequest,
+    QuestionGeneratePreviewRequest,
+    QuestionCategoryEngagementItem,
+    QuestionAnalyticsResponse,
+)
 
 __all__ = [
     "RegisterRequest",
@@ -50,4 +64,16 @@ __all__ = [
     "ReminderResponse",
     "EvaluationRunRequest",
     "EvaluationResponse",
+    "QuestionCategoryCreate",
+    "QuestionCategoryUpdate",
+    "QuestionCategoryResponse",
+    "QuestionReferenceCreate",
+    "QuestionReferenceUpdate",
+    "QuestionReferenceResponse",
+    "QuestionUploadPreviewResponse",
+    "QuestionUploadBatchResponse",
+    "QuestionRespondRequest",
+    "QuestionGeneratePreviewRequest",
+    "QuestionCategoryEngagementItem",
+    "QuestionAnalyticsResponse",
 ]

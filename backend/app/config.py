@@ -60,10 +60,40 @@ def _load_or_create_jwt_secret() -> str:
     return generated
 
 
+def _normalize_database_url(raw_url: str) -> str:
+    url = (raw_url or "").strip()
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://") :]
+    if url.startswith("postgresql://") and "+psycopg" not in url and "+asyncpg" not in url:
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
+    return url
+
+
+def _resolve_cors_origins(env: str) -> list[str]:
+    origins = [
+        o.strip().rstrip("/")
+        for o in os.getenv(
+            "VCAMP_CORS_ORIGINS",
+            "http://localhost:1420,http://127.0.0.1:1420,http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,tauri://localhost,http://tauri.localhost,https://tauri.localhost"
+            if env != "production"
+            else "tauri://localhost,https://tauri.localhost",
+        ).split(",")
+        if o.strip()
+    ]
+    frontend_url = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+    if frontend_url and frontend_url not in origins:
+        origins.append(frontend_url)
+    return origins
+
+
 class Settings(BaseModel):
     PROJECT_NAME: str = "VDart Companion (VCamp)"
     VERSION: str = "3.0.0"
     API_V1_STR: str = "/api"
+
+    # Environment & Deployment Mode
+    ENVIRONMENT: str = os.getenv("VCAMP_ENV", "development").strip().lower()
+    DEBUG: bool = os.getenv("VCAMP_DEBUG", "0") == "1"
 
     # Paths
     DATA_DIR: Path = DATA_DIR
@@ -73,20 +103,22 @@ class Settings(BaseModel):
     MAX_UPLOAD_SIZE_BYTES: int = 50 * 1024 * 1024  # 50MB
 
     # Security & JWT (never hardcoded in source)
-    JWT_SECRET_KEY: str = _load_or_create_jwt_secret()
+    JWT_SECRET_KEY: str = os.getenv("JWT_SECRET", "").strip() or _load_or_create_jwt_secret()
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours
 
-    # Database
-    DATABASE_URL: str = os.getenv(
-        "DATABASE_URL",
-        f"sqlite:///{(DATA_DIR / 'vcamp_enterprise.db').as_posix()}",
+    # Database (PostgreSQL required in production; SQLite permitted only in development/tests)
+    DATABASE_URL: str = _normalize_database_url(
+        os.getenv(
+            "DATABASE_URL",
+            f"sqlite:///{(DATA_DIR / 'vcamp_enterprise.db').as_posix()}",
+        )
     )
 
     # AI Provider Configuration (no hardcoded keys)
-    AI_PROVIDER: str = os.getenv("VCAMP_AI_PROVIDER", "groq")  # groq | openai_compatible | offline
+    AI_PROVIDER: str = os.getenv("VCAMP_AI_PROVIDER", os.getenv("AI_PROVIDER", "groq"))
     AI_BASE_URL: str = os.getenv("VCAMP_AI_BASE_URL", "https://api.groq.com/openai/v1")
-    GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
+    GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", os.getenv("AI_API_KEY", ""))
     GROQ_MODEL: str = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
     GROQ_WHISPER_MODEL: str = os.getenv("GROQ_WHISPER_MODEL", "whisper-large-v3-turbo")
 
@@ -98,20 +130,22 @@ class Settings(BaseModel):
     # Demo Seeding (disabled by default unless explicitly enabled for local testing)
     ENABLE_DEMO_ACCOUNTS: bool = os.getenv("VCAMP_ENABLE_DEMO_ACCOUNTS", "0") == "1"
 
-    # Explicit CORS Origins (no wildcard when credentials are enabled)
-    CORS_ORIGINS: list[str] = [
-        "http://localhost:1420",
-        "http://127.0.0.1:1420",
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:3000",
-        "tauri://localhost",
-        "http://tauri.localhost",
-        "https://tauri.localhost",
-    ]
+    # Explicit CORS Origins (env-configurable, no wildcard when credentials are enabled)
+    CORS_ORIGINS: list[str] = _resolve_cors_origins(
+        os.getenv("VCAMP_ENV", "development").strip().lower()
+    )
 
 
 settings = Settings()
+if settings.ENVIRONMENT == "production":
+    if settings.DATABASE_URL.startswith("sqlite"):
+        raise RuntimeError(
+            "PostgreSQL DATABASE_URL is required when VCAMP_ENV=production. SQLite is not allowed in production."
+        )
+    if len(settings.JWT_SECRET_KEY) < 32 or "CHANGE_ME" in settings.JWT_SECRET_KEY:
+        raise RuntimeError(
+            "Production requires a strong VCAMP_JWT_SECRET / JWT_SECRET (>= 32 characters)."
+        )
 settings.LOG_DIR.mkdir(parents=True, exist_ok=True)
 settings.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
 settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)

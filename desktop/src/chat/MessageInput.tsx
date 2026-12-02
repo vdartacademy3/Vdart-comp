@@ -22,7 +22,10 @@ import { userProfileService } from '../services/userProfileService';
 import { questionEngineService } from '../services/questionEngineService';
 import { apiClient } from '../services/apiClient';
 import { animationController } from '../services/animationController';
-import { detectChatAnimationIntent } from '../characters/animationMapping';
+import {
+  detectChatAnimationIntent,
+  resolveResponseAnimationAction,
+} from '../characters/animationMapping';
 
 const recorder = new AudioRecordingService();
 
@@ -113,6 +116,7 @@ export const MessageInput: React.FC = () => {
     try {
       let replyContent = '';
       let replyLanguage: 'ta' | 'en' | 'tanglish' = 'en';
+      let backendSuggestedQuestion: any = null;
 
       // Use enterprise backend when authenticated against backend server
       if (!apiClient.isLocalSession()) {
@@ -126,6 +130,7 @@ export const MessageInput: React.FC = () => {
           replyContent = chatRes.companion_message?.text || '';
           const lang = chatRes.companion_message?.language;
           replyLanguage = lang === 'ta' || lang === 'tanglish' ? lang : 'en';
+          backendSuggestedQuestion = chatRes.suggested_question || null;
 
           if (consentSentiment && chatRes.detected_emotion) {
             setSentiment(chatRes.detected_emotion, chatRes.confidence || 0.85);
@@ -145,6 +150,7 @@ export const MessageInput: React.FC = () => {
           apiKey: groqApiKey,
           model: groqModel,
           systemPrompt,
+          companionNickname: useCompanionStore.getState().companionNickname,
           messages: [...messages, userMsg],
           detectedSentiment: localSentiment.sentiment,
         });
@@ -161,18 +167,44 @@ export const MessageInput: React.FC = () => {
 
       // Check intelligent pattern-based question trigger (non-intrusive cooldown)
       const qConfig = questionEngineService.getConfig();
-      const patternPrompt = evaluatePatternQuestionTrigger(
-        activeProfile.enableQuestions && !qConfig.isPaused,
-        false
-      );
-      if (patternPrompt) {
+      if (backendSuggestedQuestion && activeProfile.enableQuestions && !qConfig.isPaused) {
         markPatternQuestionShown();
-        setStatusMessage(`Check-in: ${patternPrompt.text}`);
+        questionEngineService.presentBackendSuggestion(backendSuggestedQuestion);
+        setStatusMessage(`Check-in: ${backendSuggestedQuestion.generated_question || backendSuggestedQuestion.question_text}`);
+      } else {
+        const patternPrompt = evaluatePatternQuestionTrigger(
+          activeProfile.enableQuestions && !qConfig.isPaused,
+          false
+        );
+        if (patternPrompt) {
+          markPatternQuestionShown();
+          setStatusMessage(`Check-in: ${patternPrompt.text}`);
+        }
       }
 
-      // TALK starts strictly when audio playback starts (onStart)
-      if (autoSpeak) {
-        const isExpressive = replyContent.length > 110 || /[!?]/.test(replyContent);
+      const syncedAction = resolveResponseAnimationAction({
+        userText: textToSend,
+        replyText: replyContent,
+        sentiment: consentSentiment ? localSentiment.sentiment : undefined,
+      });
+      const isExpressive = replyContent.length > 110 || /[!?]/.test(replyContent);
+      const speechSupported =
+        autoSpeak && typeof window !== 'undefined' && 'speechSynthesis' in window;
+
+      // Sync 3D character action directly with AI reply (explicit actions, sentiment, TTS audio, or timed text response)
+      animationController.playResponseSync({
+        actionHint: syncedAction,
+        replyText: replyContent,
+        hasSpeechAudio: speechSupported,
+        isExpressive,
+        onTimedComplete: () => {
+          setIsSpeaking(false);
+          setState('idle');
+        },
+      });
+
+      if (speechSupported) {
+        setState('speaking');
         speechService.speak(replyContent, {
           rate: speechRate,
           pitch: speechPitch,
@@ -192,7 +224,8 @@ export const MessageInput: React.FC = () => {
           },
         });
       } else {
-        setState('idle');
+        setIsSpeaking(true);
+        setState('speaking');
       }
     } catch (err: any) {
       const errMsg = err.message || 'Unable to generate companion response.';

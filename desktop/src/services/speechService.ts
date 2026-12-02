@@ -22,6 +22,19 @@ export class TextToSpeechService {
   private currentUtterance: SpeechSynthesisUtterance | null = null;
   private cachedVoices: SpeechSynthesisVoice[] = [];
   private audioCtx: AudioContext | null = null;
+  private startGuardTimer: ReturnType<typeof setTimeout> | null = null;
+  private silentEndTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private clearStartGuard(): void {
+    if (this.startGuardTimer) {
+      clearTimeout(this.startGuardTimer);
+      this.startGuardTimer = null;
+    }
+    if (this.silentEndTimer) {
+      clearTimeout(this.silentEndTimer);
+      this.silentEndTimer = null;
+    }
+  }
 
   constructor() {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -237,7 +250,19 @@ export class TextToSpeechService {
       utterance.voice = selectedVoice;
     }
 
+    let hasStarted = false;
+    let isSettled = false;
+
+    const finishGuard = () => {
+      if (isSettled) return;
+      isSettled = true;
+      useCompanionStore.getState().setIsSpeaking(false);
+      options.onEnd?.();
+    };
+
     utterance.onstart = () => {
+      hasStarted = true;
+      this.clearStartGuard();
       const isExpressive = options.expressive ?? (text.length > 110 || /[!?]/.test(text));
       animationController.onTTSStart({ expressive: isExpressive });
       useCompanionStore.getState().setIsSpeaking(true);
@@ -245,25 +270,48 @@ export class TextToSpeechService {
     };
 
     utterance.onend = () => {
+      this.clearStartGuard();
       this.currentUtterance = null;
       animationController.onTTSEnd();
-      useCompanionStore.getState().setIsSpeaking(false);
-      options.onEnd?.();
+      finishGuard();
     };
 
     utterance.onerror = (e) => {
+      this.clearStartGuard();
       console.error('Speech synthesis error:', e);
       this.currentUtterance = null;
       animationController.onTTSEnd();
-      useCompanionStore.getState().setIsSpeaking(false);
-      options.onError?.(e);
-      options.onEnd?.();
+      if (!isSettled) {
+        options.onError?.(e);
+        finishGuard();
+      }
     };
+
+    // Safeguard: if Web Speech API is silent/unavailable and never emits onstart within 450ms,
+    // drive timed TALK/TALK_GESTURE (or keep an active intent action like DANCE) matched to reply length.
+    this.startGuardTimer = setTimeout(() => {
+      this.startGuardTimer = null;
+      if (hasStarted || isSettled || this.currentUtterance !== utterance) return;
+      const isExpressive = options.expressive ?? (text.length > 110 || /[!?]/.test(text));
+      animationController.onTTSStart({ expressive: isExpressive });
+      useCompanionStore.getState().setIsSpeaking(true);
+      options.onStart?.();
+      const holdMs = Math.min(6500, Math.max(3500, text.length * 42));
+      this.silentEndTimer = setTimeout(() => {
+        this.silentEndTimer = null;
+        if (this.currentUtterance === utterance) {
+          this.currentUtterance = null;
+        }
+        animationController.onTTSEnd();
+        finishGuard();
+      }, holdMs);
+    }, 450);
 
     this.synth.speak(utterance);
   }
 
   public stop(): void {
+    this.clearStartGuard();
     if (this.synth) {
       this.synth.cancel();
       this.currentUtterance = null;

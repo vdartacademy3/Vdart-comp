@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { useCompanionStore, CompanionState, CompanionAction, RobotEmotion } from '../stores/companionStore';
 import { desktopMovementService } from '../services/desktopMovementService';
 import { animationController } from '../services/animationController';
+import { useDesktopStore } from '../stores/desktopStore';
 
 interface CompanionModelProps {
   pointerPosition?: { x: number; y: number };
@@ -164,6 +165,7 @@ export const CompanionModel: React.FC<CompanionModelProps> = ({ pointerPosition 
 
   // Frame animation loop with human-like expressions and physical kinematics
   useFrame((stateContext) => {
+    if (useDesktopStore.getState().isAnimationPaused) return;
     const time = stateContext.clock.getElapsedTime();
     if (!groupRef.current) return;
 

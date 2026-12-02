@@ -1,6 +1,8 @@
 import {
   CANONICAL_ANIMATION_STATES,
   CANONICAL_STATE_META_MAP,
+  getTransitionFadeDuration,
+  normalizeActionInput,
   resolveBehaviorToState,
 } from '../characters/animationMapping';
 import {
@@ -21,6 +23,7 @@ export type AnimationTriggerSource =
 
 export interface AnimationControllerState {
   activeState: CanonicalAnimationState;
+  previousState: CanonicalAnimationState;
   requestedLogicalState: LogicalAnimationState;
   isPlaying: boolean;
   isStudioPreview: boolean;
@@ -28,6 +31,7 @@ export interface AnimationControllerState {
   priority: number;
   playbackSpeed: number;
   fadeDuration: number;
+  duration: number;
   loopOverride: 'auto' | 'loop' | 'once';
   nonce: number;
   lastFallbackReason: string | null;
@@ -57,6 +61,19 @@ class AnimationController {
   private isMicActive = false;
   private isAIProcessing = false;
   private isTTSActive = false;
+  private responseSyncTimer: ReturnType<typeof setTimeout> | null = null;
+  private ttsGestureInterval: ReturnType<typeof setInterval> | null = null;
+
+  private clearResponseTimers(): void {
+    if (this.responseSyncTimer) {
+      clearTimeout(this.responseSyncTimer);
+      this.responseSyncTimer = null;
+    }
+    if (this.ttsGestureInterval) {
+      clearInterval(this.ttsGestureInterval);
+      this.ttsGestureInterval = null;
+    }
+  }
 
   constructor() {
     this.priorities = CANONICAL_ANIMATION_STATES.reduce((acc, meta) => {
@@ -66,6 +83,7 @@ class AnimationController {
 
     this.state = {
       activeState: 'IDLE',
+      previousState: 'IDLE',
       requestedLogicalState: 'IDLE',
       isPlaying: true,
       isStudioPreview: false,
@@ -73,6 +91,7 @@ class AnimationController {
       priority: this.priorities.IDLE,
       playbackSpeed: 1.0,
       fadeDuration: 0.24,
+      duration: 0,
       loopOverride: 'auto',
       nonce: 0,
       lastFallbackReason: null,
@@ -183,14 +202,22 @@ class AnimationController {
       }
     }
 
+    this.clearResponseTimers();
+    const prevState = this.state.activeState;
+    const descriptor = this.descriptors.find((d) => d.state === targetState);
+    const fadeDuration = getTransitionFadeDuration(prevState, targetState);
+
     this.state = {
       ...this.state,
       activeState: targetState,
+      previousState: prevState,
       requestedLogicalState: logicalState,
       isPlaying: true,
       isStudioPreview: options.studioPreview ?? (source === 'studio'),
       source,
       priority: targetPriority,
+      fadeDuration,
+      duration: descriptor?.duration || 0,
       loopOverride: options.loopOverride || 'auto',
       nonce: this.state.nonce + 1,
       lastFallbackReason: resolution.isFallback ? resolution.reason : null,
@@ -199,6 +226,27 @@ class AnimationController {
     this.emitEvent('state_changed', targetState, source);
     this.notify();
     return targetState;
+  }
+
+  /**
+   * Clean action-control entrypoint for UI controls and scripts (e.g. playAction("dance"), playAction("talkGesture")).
+   */
+  public playAction(
+    actionName: string,
+    options: {
+      source?: AnimationTriggerSource;
+      force?: boolean;
+      loopOverride?: 'auto' | 'loop' | 'once';
+      studioPreview?: boolean;
+    } = {}
+  ): CanonicalAnimationState {
+    const logical = normalizeActionInput(actionName);
+    return this.trigger(logical, {
+      source: options.source || 'studio',
+      force: options.force ?? true,
+      loopOverride: options.loopOverride || 'auto',
+      studioPreview: options.studioPreview ?? false,
+    });
   }
 
   /**
@@ -211,20 +259,27 @@ class AnimationController {
     // If TTS is actively speaking when an action finishes, resume TALK; otherwise return to IDLE
     if (this.isTTSActive) {
       this.trigger('TALK', { source: 'tts', force: true });
+      this.startSpeechCadence('TALK');
     } else {
       this.returnToIdle('system');
     }
   }
 
   public returnToIdle(source: AnimationTriggerSource = 'system'): void {
+    this.clearResponseTimers();
+    const prevState = this.state.activeState;
+    const descriptor = this.descriptors.find((d) => d.state === 'IDLE');
     this.state = {
       ...this.state,
       activeState: 'IDLE',
+      previousState: prevState,
       requestedLogicalState: 'IDLE',
       isPlaying: true,
       isStudioPreview: false,
       source,
       priority: this.priorities.IDLE,
+      fadeDuration: getTransitionFadeDuration(prevState, 'IDLE'),
+      duration: descriptor?.duration || 0,
       loopOverride: 'auto',
       nonce: this.state.nonce + 1,
       lastFallbackReason: null,
@@ -237,15 +292,21 @@ class AnimationController {
    * Stops manual / active animation playback and returns cleanly to IDLE.
    */
   public stop(source: AnimationTriggerSource = 'studio'): void {
+    this.clearResponseTimers();
+    const prevState = this.state.activeState;
+    const descriptor = this.descriptors.find((d) => d.state === 'IDLE');
     this.isTTSActive = false;
     this.state = {
       ...this.state,
       activeState: 'IDLE',
+      previousState: prevState,
       requestedLogicalState: 'IDLE',
       isPlaying: true,
       isStudioPreview: false,
       source,
       priority: this.priorities.IDLE,
+      fadeDuration: getTransitionFadeDuration(prevState, 'IDLE'),
+      duration: descriptor?.duration || 0,
       loopOverride: 'auto',
       nonce: this.state.nonce + 1,
       lastFallbackReason: null,
@@ -255,17 +316,23 @@ class AnimationController {
   }
 
   public reset(source: AnimationTriggerSource = 'studio'): void {
+    this.clearResponseTimers();
+    const prevState = this.state.activeState;
+    const descriptor = this.descriptors.find((d) => d.state === 'IDLE');
     this.isMicActive = false;
     this.isAIProcessing = false;
     this.isTTSActive = false;
     this.state = {
       ...this.state,
       activeState: 'IDLE',
+      previousState: prevState,
       requestedLogicalState: 'IDLE',
       isPlaying: true,
       isStudioPreview: false,
       source,
       priority: this.priorities.IDLE,
+      fadeDuration: 0.24,
+      duration: descriptor?.duration || 0,
       playbackSpeed: 1.0,
       loopOverride: 'auto',
       nonce: this.state.nonce + 1,
@@ -306,14 +373,94 @@ class AnimationController {
     }
   }
 
+  private startSpeechCadence(initialState: CanonicalAnimationState): void {
+    if (this.ttsGestureInterval) {
+      clearInterval(this.ttsGestureInterval);
+    }
+    let current = initialState;
+    this.ttsGestureInterval = setInterval(() => {
+      if (!this.isTTSActive || this.state.isStudioPreview) {
+        this.clearResponseTimers();
+        return;
+      }
+      if (this.state.activeState === 'TALK' || this.state.activeState === 'TALK_GESTURE') {
+        current = current === 'TALK' ? 'TALK_GESTURE' : 'TALK';
+        this.trigger(current, { source: 'tts', force: true });
+        this.startSpeechCadence(current);
+      }
+    }, 3800);
+  }
+
   /**
    * Must ONLY be called when actual TTS audio playback begins (utterance.onstart),
    * never merely when text arrives.
    */
   public onTTSStart(options: { expressive?: boolean } = {}): void {
     this.isTTSActive = true;
-    const state: CanonicalAnimationState = options.expressive ? 'TALK_GESTURE' : 'TALK';
-    this.trigger(state, { source: 'tts', force: true });
+    const desiredState: CanonicalAnimationState = options.expressive ? 'TALK_GESTURE' : 'TALK';
+    // If an explicit chat-intent gesture/dance is currently playing, let notifyClipFinished transition into speech smoothly
+    if (
+      this.state.source === 'intent' &&
+      this.state.activeState !== 'IDLE' &&
+      this.state.activeState !== 'TALK' &&
+      this.state.activeState !== 'TALK_GESTURE' &&
+      !this.state.isStudioPreview
+    ) {
+      return;
+    }
+    this.trigger(desiredState, { source: 'tts', force: true });
+    this.startSpeechCadence(desiredState);
+  }
+
+  /**
+   * Synchronizes the 3D character with an AI chat reply across voice TTS and text-only responses.
+   */
+  public playResponseSync(options: {
+    actionHint?: CanonicalAnimationState | null;
+    replyText: string;
+    hasSpeechAudio: boolean;
+    isExpressive?: boolean;
+    onTimedComplete?: () => void;
+  }): void {
+    this.clearResponseTimers();
+    const expressive = options.isExpressive ?? (options.replyText.length > 110 || /[!?]/.test(options.replyText));
+    const speechFallbackState: CanonicalAnimationState = expressive ? 'TALK_GESTURE' : 'TALK';
+    const action = options.actionHint;
+
+    // Expressive response action (Dance, Wave, Laugh, Jump, etc.) plays first
+    if (action && action !== 'IDLE' && action !== 'TALK' && action !== 'TALK_GESTURE') {
+      this.trigger(action, { source: 'intent', force: true });
+      if (!options.hasSpeechAudio) {
+        const holdMs = Math.min(6200, Math.max(3600, options.replyText.length * 42));
+        this.responseSyncTimer = setTimeout(() => {
+          this.responseSyncTimer = null;
+          options.onTimedComplete?.();
+        }, holdMs);
+      }
+      return;
+    }
+
+    if (options.hasSpeechAudio) {
+      // Begin subtle talk animation immediately; onTTSStart / onTTSEnd take ownership once audio runs
+      this.trigger(speechFallbackState, { source: 'tts', force: true });
+      this.startSpeechCadence(speechFallbackState);
+      return;
+    }
+
+    // Text-only reply window: hold Talk / Talk Gesture for 3.5s - 6.5s matched to reply length
+    const holdMs = Math.min(6500, Math.max(3500, options.replyText.length * 42));
+    this.isTTSActive = true;
+    this.trigger(speechFallbackState, { source: 'tts', force: true });
+    this.startSpeechCadence(speechFallbackState);
+    this.responseSyncTimer = setTimeout(() => {
+      this.responseSyncTimer = null;
+      this.isTTSActive = false;
+      this.clearResponseTimers();
+      if (!this.state.isStudioPreview && this.state.source === 'tts') {
+        this.returnToIdle('tts');
+      }
+      options.onTimedComplete?.();
+    }, holdMs);
   }
 
   /**
@@ -321,7 +468,8 @@ class AnimationController {
    */
   public onTTSEnd(): void {
     this.isTTSActive = false;
-    if (!this.state.isStudioPreview && (this.state.source === 'tts' || this.state.activeState === 'TALK' || this.state.activeState === 'TALK_GESTURE')) {
+    this.clearResponseTimers();
+    if (!this.state.isStudioPreview && this.state.source === 'tts') {
       this.returnToIdle('tts');
     }
   }
@@ -336,3 +484,13 @@ class AnimationController {
 }
 
 export const animationController = new AnimationController();
+
+export const playAction = (
+  actionName: string,
+  options?: {
+    source?: AnimationTriggerSource;
+    force?: boolean;
+    loopOverride?: 'auto' | 'loop' | 'once';
+    studioPreview?: boolean;
+  }
+): CanonicalAnimationState => animationController.playAction(actionName, options);

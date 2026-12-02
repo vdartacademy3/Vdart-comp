@@ -198,17 +198,76 @@ export async function loadCharacterBundle(
       }
     }
 
-    // Mode 2: Load separate animation GLB files and verify skeleton compatibility
+    // Mode 2: Load separate animation GLB files (supporting single or multi-clip bundles) and verify skeleton compatibility
     const sources = character.animationSources || [];
     await Promise.all(
       sources.map(async (src) => {
         const fallbackMeta = CANONICAL_STATE_META_MAP[src.stateHint];
         try {
           const animGltf = await loadGltfCached(src.filePath);
-          const animClip = animGltf.animations?.[0];
+          const embeddedClips = animGltf.animations || [];
           const sourceBones = extractSkeletonBoneNames(animGltf.scene);
 
-          if (!animClip) {
+          if (embeddedClips.length === 0) {
+            if (!descriptorByState.has(src.stateHint)) {
+              descriptorByState.set(src.stateHint, {
+                state: src.stateHint,
+                label: fallbackMeta.label,
+                expectedAction: src.expectedAction,
+                fileName: src.fileName,
+                filePath: src.filePath,
+                clipName: null,
+                duration: 0,
+                mode: src.defaultMode,
+                priority: fallbackMeta.defaultPriority,
+                skeletonCompatible: sourceBones.size > 0,
+                boneCount: sourceBones.size,
+                morphTargetCount,
+                status: 'missing',
+                error: 'No embedded AnimationClip found in GLB',
+              });
+            }
+            return;
+          }
+
+          for (const animClip of embeddedClips) {
+            const resolvedState = resolveClipToCanonicalState(animClip.name, src.stateHint) || src.stateHint;
+            const meta = CANONICAL_STATE_META_MAP[resolvedState];
+            const compat = verifyClipCompatibility(
+              animClip,
+              baseBones,
+              baseMorphMeshes,
+              morphTargetCount,
+              sourceBones
+            );
+
+            // Avoid overwriting an already verified valid clip from base GLB or earlier source
+            if (compat.compatible && !clipsByState[resolvedState]) {
+              clipsByState[resolvedState] = animClip;
+            }
+
+            const existingDescriptor = descriptorByState.get(resolvedState);
+            if (!existingDescriptor || existingDescriptor.status !== 'valid') {
+              descriptorByState.set(resolvedState, {
+                state: resolvedState,
+                label: meta.label,
+                expectedAction: existingDescriptor?.expectedAction || meta.expectedAction,
+                fileName: src.fileName,
+                filePath: src.filePath,
+                clipName: animClip.name || '(unnamed)',
+                duration: Number(animClip.duration.toFixed(3)),
+                mode: meta.defaultMode,
+                priority: meta.defaultPriority,
+                skeletonCompatible: compat.compatible,
+                boneCount: sourceBones.size,
+                morphTargetCount,
+                status: compat.compatible ? 'valid' : 'incompatible',
+                error: compat.reason,
+              });
+            }
+          }
+        } catch (err) {
+          if (!descriptorByState.has(src.stateHint)) {
             descriptorByState.set(src.stateHint, {
               state: src.stateHint,
               label: fallbackMeta.label,
@@ -219,62 +278,13 @@ export async function loadCharacterBundle(
               duration: 0,
               mode: src.defaultMode,
               priority: fallbackMeta.defaultPriority,
-              skeletonCompatible: sourceBones.size > 0,
-              boneCount: sourceBones.size,
-              morphTargetCount,
+              skeletonCompatible: false,
+              boneCount: 0,
+              morphTargetCount: 0,
               status: 'missing',
-              error: 'No embedded AnimationClip found in GLB',
+              error: err instanceof Error ? err.message : 'Failed to load animation GLB',
             });
-            return;
           }
-
-          const resolvedState = resolveClipToCanonicalState(animClip.name, src.stateHint) || src.stateHint;
-          const meta = CANONICAL_STATE_META_MAP[resolvedState];
-          const compat = verifyClipCompatibility(
-            animClip,
-            baseBones,
-            baseMorphMeshes,
-            morphTargetCount,
-            sourceBones
-          );
-
-          if (compat.compatible) {
-            clipsByState[resolvedState] = animClip;
-          }
-
-          descriptorByState.set(resolvedState, {
-            state: resolvedState,
-            label: meta.label,
-            expectedAction: src.expectedAction,
-            fileName: src.fileName,
-            filePath: src.filePath,
-            clipName: animClip.name || '(unnamed)',
-            duration: Number(animClip.duration.toFixed(3)),
-            mode: src.defaultMode,
-            priority: meta.defaultPriority,
-            skeletonCompatible: compat.compatible,
-            boneCount: sourceBones.size,
-            morphTargetCount,
-            status: compat.compatible ? 'valid' : 'incompatible',
-            error: compat.reason,
-          });
-        } catch (err) {
-          descriptorByState.set(src.stateHint, {
-            state: src.stateHint,
-            label: fallbackMeta.label,
-            expectedAction: src.expectedAction,
-            fileName: src.fileName,
-            filePath: src.filePath,
-            clipName: null,
-            duration: 0,
-            mode: src.defaultMode,
-            priority: fallbackMeta.defaultPriority,
-            skeletonCompatible: false,
-            boneCount: 0,
-            morphTargetCount: 0,
-            status: 'missing',
-            error: err instanceof Error ? err.message : 'Failed to load animation GLB',
-          });
         }
       })
     );
@@ -318,6 +328,164 @@ export async function loadCharacterBundle(
   });
 }
 
+function calibrateTexture(tex: THREE.Texture | null | undefined, isColor = false): void {
+  if (!tex) return;
+  tex.anisotropy = 4;
+  if (isColor) {
+    tex.colorSpace = THREE.SRGBColorSpace;
+  }
+  tex.needsUpdate = true;
+}
+
+/**
+ * Calibrates GLB PBR materials for natural skin, realistic cornea highlights, crisp hair alpha,
+ * and woven fabric/leather shading on white/light backgrounds without heavy shaders.
+ */
+export function enhanceCharacterPbrMaterials(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+
+    const applyCalibration = (mat: THREE.Material): THREE.Material => {
+      const std = mat as THREE.MeshStandardMaterial;
+      if (!std || !std.isMeshStandardMaterial) return mat;
+
+      const matName = (std.name || '').toLowerCase();
+      calibrateTexture(std.map, true);
+      calibrateTexture(std.normalMap, false);
+      calibrateTexture(std.roughnessMap, false);
+      calibrateTexture(std.aoMap, false);
+
+      if (matName === 'skin') {
+        const phys = new THREE.MeshPhysicalMaterial({
+          name: std.name,
+          color: std.color.clone(),
+          map: std.map,
+          roughnessMap: std.roughnessMap,
+          normalMap: std.normalMap,
+          normalScale: new THREE.Vector2(0.85, 0.85),
+          aoMap: std.aoMap,
+          metalness: 0.0,
+          roughness: 0.64,
+          envMapIntensity: 0.52,
+          sheen: 0.28,
+          sheenRoughness: 0.72,
+          sheenColor: new THREE.Color('#f4c4ae'),
+          clearcoat: 0.03,
+          clearcoatRoughness: 0.65,
+        });
+        std.dispose();
+        return phys;
+      }
+
+      if (matName.includes('skin details')) {
+        std.roughness = 0.78;
+        std.metalness = 0.0;
+        std.envMapIntensity = 0.4;
+        std.depthWrite = false;
+        return std;
+      }
+
+      if (matName === 'eyes') {
+        const eyeMat = new THREE.MeshPhysicalMaterial({
+          name: std.name,
+          color: std.color.clone(),
+          map: std.map,
+          roughness: 0.08,
+          metalness: 0.0,
+          envMapIntensity: 1.35,
+          clearcoat: 0.9,
+          clearcoatRoughness: 0.05,
+        });
+        std.dispose();
+        return eyeMat;
+      }
+
+      if (matName === 'eyebrows' || matName === 'eyelashes') {
+        std.roughness = 0.82;
+        std.metalness = 0.0;
+        std.envMapIntensity = 0.35;
+        std.depthWrite = false;
+        std.alphaTest = 0.06;
+        std.side = THREE.DoubleSide;
+        return std;
+      }
+
+      if (matName === 'hair') {
+        const hairMat = new THREE.MeshPhysicalMaterial({
+          name: std.name,
+          color: std.color.clone(),
+          map: std.map,
+          normalMap: std.normalMap,
+          roughness: 0.58,
+          metalness: 0.04,
+          envMapIntensity: 0.52,
+          sheen: 0.22,
+          sheenRoughness: 0.55,
+          sheenColor: new THREE.Color('#dbeafe'),
+          alphaTest: std.alphaTest > 0 ? std.alphaTest : 0.48,
+          side: THREE.DoubleSide,
+        });
+        std.dispose();
+        return hairMat;
+      }
+
+      if (matName === 'outfit') {
+        const suitMat = new THREE.MeshPhysicalMaterial({
+          name: std.name,
+          color: std.color.clone(),
+          map: std.map,
+          normalMap: std.normalMap,
+          normalScale: new THREE.Vector2(1.18, 1.18),
+          roughness: 0.78,
+          metalness: 0.02,
+          envMapIntensity: 0.45,
+          sheen: 0.24,
+          sheenRoughness: 0.85,
+          sheenColor: new THREE.Color('#e2e8f0'),
+        });
+        std.dispose();
+        return suitMat;
+      }
+
+      if (matName === 'shoes') {
+        std.roughness = 0.42;
+        std.metalness = 0.06;
+        std.normalScale = new THREE.Vector2(1.1, 1.1);
+        std.envMapIntensity = 0.72;
+        return std;
+      }
+
+      if (matName === 'teeth') {
+        std.roughness = 0.28;
+        std.metalness = 0.0;
+        std.envMapIntensity = 0.65;
+        return std;
+      }
+
+      if (matName === 'tongue' || matName === 'mouth') {
+        std.roughness = matName === 'mouth' ? 0.94 : 0.48;
+        std.metalness = 0.0;
+        std.envMapIntensity = 0.3;
+        return std;
+      }
+
+      std.envMapIntensity = 0.6;
+      return std;
+    };
+
+    if (Array.isArray(mesh.material)) {
+      mesh.material = mesh.material.map(applyCalibration);
+    } else if (mesh.material) {
+      mesh.material = applyCalibration(mesh.material);
+    }
+  });
+}
+
 /**
  * Creates an isolated skinned character instance using SkeletonUtils.clone
  * so multiple viewports (main companion + Character Studio preview) can render safely
@@ -325,13 +493,6 @@ export async function loadCharacterBundle(
  */
 export function instantiateCharacterScene(bundle: LoadedCharacterBundle): THREE.Group {
   const cloned = cloneSkeletonScene(bundle.baseScene) as THREE.Group;
-  cloned.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (mesh.isMesh) {
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.frustumCulled = false;
-    }
-  });
+  enhanceCharacterPbrMaterials(cloned);
   return cloned;
 }

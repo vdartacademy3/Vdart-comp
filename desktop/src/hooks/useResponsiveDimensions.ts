@@ -4,6 +4,9 @@ import { useCompanionStore, RobotSize } from '../stores/companionStore';
 export interface ResponsiveLayoutOptions {
   isAuthOpen?: boolean;
   isMinimalSettingsOpen?: boolean;
+  isCompanionSettingsOpen?: boolean;
+  isActionPanelOpen?: boolean;
+  isCloseModalOpen?: boolean;
   isContextMenuOpen?: boolean;
   isRemindersOpen?: boolean;
 }
@@ -100,16 +103,26 @@ export function calculateResponsiveDimensions(
     winW = Math.min(480, Math.max(380, screenWidth - 40));
     winH = Math.min(680, Math.max(520, screenHeight - 60));
     shouldCenter = true;
+  } else if (options.isCompanionSettingsOpen) {
+    winW = Math.min(430, Math.max(380, screenWidth - 40));
+    winH = Math.min(640, Math.max(520, screenHeight - 60));
+    shouldCenter = true;
+  } else if (options.isCloseModalOpen) {
+    winW = Math.max(idleWindowWidth, 340);
+    winH = Math.max(idleWindowHeight, 320);
   } else if (options.isMinimalSettingsOpen) {
     winW = Math.min(380, Math.max(340, screenWidth - 40));
-    winH = Math.min(500, Math.max(420, screenHeight - 60));
+    winH = Math.min(540, Math.max(440, screenHeight - 60));
     shouldCenter = true;
+  } else if (options.isActionPanelOpen) {
+    winW = robotWidth + 376;
+    winH = Math.max(idleWindowHeight, 425);
   } else if (isChatOpen) {
     winW = chatWindowWidth;
     winH = chatWindowHeight;
   } else if (options.isRemindersOpen || options.isContextMenuOpen) {
     winW = Math.max(idleWindowWidth, 250);
-    winH = Math.max(idleWindowHeight, 360);
+    winH = Math.max(idleWindowHeight, 380);
   } else if (isReminderOpen) {
     winW = reminderWindowWidth;
     winH = reminderWindowHeight;
@@ -145,6 +158,9 @@ export function useResponsiveDimensions(
   const { robotSize } = useCompanionStore();
   const isAuthOpen = Boolean(options.isAuthOpen);
   const isMinimalSettingsOpen = Boolean(options.isMinimalSettingsOpen);
+  const isCompanionSettingsOpen = Boolean(options.isCompanionSettingsOpen);
+  const isActionPanelOpen = Boolean(options.isActionPanelOpen);
+  const isCloseModalOpen = Boolean(options.isCloseModalOpen);
   const isContextMenuOpen = Boolean(options.isContextMenuOpen);
   const isRemindersOpen = Boolean(options.isRemindersOpen);
 
@@ -154,6 +170,9 @@ export function useResponsiveDimensions(
     return calculateResponsiveDimensions(w, h, isChatOpen, isDashboardOpen, isQuestionOpen, isReminderOpen, robotSize, {
       isAuthOpen,
       isMinimalSettingsOpen,
+      isCompanionSettingsOpen,
+      isActionPanelOpen,
+      isCloseModalOpen,
       isContextMenuOpen,
       isRemindersOpen,
     });
@@ -165,6 +184,9 @@ export function useResponsiveDimensions(
     const newDims = calculateResponsiveDimensions(w, h, isChatOpen, isDashboardOpen, isQuestionOpen, isReminderOpen, robotSize, {
       isAuthOpen,
       isMinimalSettingsOpen,
+      isCompanionSettingsOpen,
+      isActionPanelOpen,
+      isCloseModalOpen,
       isContextMenuOpen,
       isRemindersOpen,
     });
@@ -190,6 +212,9 @@ export function useResponsiveDimensions(
     robotSize,
     isAuthOpen,
     isMinimalSettingsOpen,
+    isCompanionSettingsOpen,
+    isActionPanelOpen,
+    isCloseModalOpen,
     isContextMenuOpen,
     isRemindersOpen,
   ]);

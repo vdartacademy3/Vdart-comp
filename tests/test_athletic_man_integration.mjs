@@ -87,7 +87,7 @@ for (const entry of EXPECTED_ACTIONS) {
   }
   action.play();
   if (prevAction && prevAction !== action) {
-    prevAction.crossFadeTo(action, 0.2, true);
+    prevAction.crossFadeTo(action, 0.2, false);
   }
 
   mixer.update(0.1);

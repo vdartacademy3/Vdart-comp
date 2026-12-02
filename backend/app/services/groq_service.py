@@ -30,6 +30,7 @@ class AIProviderService:
         conversation_history: List[Dict[str, str]],
         employee_memories: List[Dict[str, str]],
         custom_system_prompt: Optional[str] = None,
+        companion_name: Optional[str] = None,
         provider: Optional[str] = None,
         model: Optional[str] = None,
         api_key: Optional[str] = None,
@@ -41,6 +42,8 @@ class AIProviderService:
         context_category = sentiment_result.get("context_category", "general")
 
         system_content = (custom_system_prompt or "").strip() or BASE_COMPANION_SYSTEM_PROMPT
+        if companion_name and companion_name.strip():
+            system_content += f"\n\nYour personal companion nickname chosen by the employee is \"{companion_name.strip()}\"."
         if employee_memories:
             memories_str = "\n".join([f"- {m['key']}: {m['value']}" for m in employee_memories[:12]])
             system_content += f"\n\nConsented User Preferences & Context:\n{memories_str}"
@@ -119,6 +122,48 @@ class AIProviderService:
         if emotion in ["sad", "anxious", "disappointed"]:
             return "Take your time—I'm here whenever you want to talk things through or organize next steps."
         return "Hello! How can I assist you with your work today?"
+
+    async def generate_completion(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        provider: Optional[str] = None,
+        model: Optional[str] = None,
+        api_key: Optional[str] = None,
+        temperature: float = 0.65,
+        max_tokens: int = 120,
+    ) -> Optional[str]:
+        """Executes a lightweight completion using existing AI provider settings; returns None when offline/unconfigured."""
+        active_provider = (provider or self.default_provider or "groq").lower()
+        active_key = (api_key if api_key is not None else self.default_api_key).strip()
+        active_model = (model or self.default_model).strip()
+        if active_provider == "offline" or not active_key:
+            return None
+
+        endpoint = PROVIDER_ENDPOINTS.get(active_provider, PROVIDER_ENDPOINTS["groq"])
+        headers = {
+            "Authorization": f"Bearer {active_key}",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "model": active_model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                res = await client.post(endpoint, headers=headers, json=payload)
+                if res.status_code == 200:
+                    data = res.json()
+                    content = (data["choices"][0]["message"]["content"] or "").strip()
+                    return content or None
+        except Exception as exc:
+            logger.warning("AI completion helper failed (%s); falling back locally", type(exc).__name__)
+        return None
 
 
 groq_service = AIProviderService()

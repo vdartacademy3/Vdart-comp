@@ -1,15 +1,24 @@
 import React, { useState, useCallback, useRef } from 'react';
 import { Canvas } from '@react-three/fiber';
+import * as THREE from 'three';
 import { CompanionModel } from './CompanionModel';
 import { GlbCharacterModel } from './GlbCharacterModel';
+import { StudioLighting, GroundedContactShadow } from './StudioLighting';
 import { useCompanionStore } from '../stores/companionStore';
+import { useDesktopStore } from '../stores/desktopStore';
 import { desktopMovementService } from '../services/desktopMovementService';
 
 interface CompanionSceneProps {
   onRobotClick?: () => void;
+  onRobotDoubleClick?: () => void;
+  forceActive?: boolean;
 }
 
-export const CompanionScene: React.FC<CompanionSceneProps> = ({ onRobotClick }) => {
+export const CompanionScene: React.FC<CompanionSceneProps> = ({
+  onRobotClick,
+  onRobotDoubleClick,
+  forceActive = false,
+}) => {
   const {
     state,
     setState,
@@ -20,12 +29,14 @@ export const CompanionScene: React.FC<CompanionSceneProps> = ({ onRobotClick }) 
     triggerAction,
     selectedCharacterId,
     characterLoadStatus,
+    isDashboardOpen,
   } = useCompanionStore();
+  const isCompanionVisible = useDesktopStore((s) => s.isCompanionVisible);
+  const interactionBehavior = useDesktopStore((s) => s.settings.interactionBehavior);
   const [pointer, setPointer] = useState({ x: 0, y: 0 });
   const dragRef = useRef<{ startX: number; startY: number; time: number } | null>(null);
 
   const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    // Interruption: Clicking or pressing down on the companion immediately halts any autonomous movement
     desktopMovementService.stopMovement();
 
     dragRef.current = {
@@ -41,7 +52,6 @@ export const CompanionScene: React.FC<CompanionSceneProps> = ({ onRobotClick }) 
     const y = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
     setPointer({ x, y });
 
-    // Distinguish Drag from Click: If held and moved > 4 pixels, initiate native Windows OS window dragging
     if (dragRef.current && e.buttons === 1) {
       const dist = Math.hypot(e.screenX - dragRef.current.startX, e.screenY - dragRef.current.startY);
       if (dist > 4) {
@@ -51,25 +61,29 @@ export const CompanionScene: React.FC<CompanionSceneProps> = ({ onRobotClick }) 
     }
   }, []);
 
-  const handlePointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (dragRef.current) {
-      const dt = Date.now() - dragRef.current.time;
-      const dist = Math.hypot(e.screenX - dragRef.current.startX, e.screenY - dragRef.current.startY);
-      dragRef.current = null;
+  const handlePointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (dragRef.current) {
+        const dt = Date.now() - dragRef.current.time;
+        const dist = Math.hypot(e.screenX - dragRef.current.startX, e.screenY - dragRef.current.startY);
+        dragRef.current = null;
 
-      // Quick tap / click without drag movement
-      if (dist < 6 && dt < 350) {
-        if (onRobotClick) {
-          onRobotClick();
-        } else if (isSleeping) {
-          setIsSleeping(false);
-          triggerAction('greet', 2000);
-        } else {
-          setIsChatOpen(!isChatOpen);
+        if (dist < 6 && dt < 350) {
+          if (onRobotClick) {
+            onRobotClick();
+          } else if (isSleeping) {
+            setIsSleeping(false);
+            triggerAction('greet', 2000);
+          } else if (interactionBehavior === 'wave') {
+            triggerAction('greet', 2500);
+          } else {
+            setIsChatOpen(!isChatOpen);
+          }
         }
       }
-    }
-  }, [onRobotClick, isSleeping, setIsSleeping, triggerAction, isChatOpen, setIsChatOpen]);
+    },
+    [onRobotClick, isSleeping, setIsSleeping, triggerAction, interactionBehavior, isChatOpen, setIsChatOpen]
+  );
 
   const handlePointerEnter = useCallback(() => {
     if (state === 'idle') {
@@ -85,6 +99,10 @@ export const CompanionScene: React.FC<CompanionSceneProps> = ({ onRobotClick }) 
   }, [state, setState]);
 
   const isGlbCharacter = selectedCharacterId !== 'vcamp_robot';
+  // Suspend the background overlay WebGL scene while the Dashboard / Avatar Studio modal is open
+  // so only a single 3D Canvas compiles shaders and renders at a time.
+  const isSuspendedByModal = isDashboardOpen && !forceActive;
+  const shouldRenderCanvas = !isSuspendedByModal && (isCompanionVisible || forceActive);
 
   return (
     <div
@@ -92,41 +110,48 @@ export const CompanionScene: React.FC<CompanionSceneProps> = ({ onRobotClick }) 
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        onRobotDoubleClick?.();
+      }}
       onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}
-      title="VCamp 3D Companion • Click to talk • Click and drag anywhere on desktop"
+      title="Click to interact • Double-click for Actions • Drag anywhere on desktop"
     >
-      {isGlbCharacter && characterLoadStatus === 'loading' && (
+      {isGlbCharacter && characterLoadStatus === 'loading' && !isSuspendedByModal && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
-          <div className="px-2.5 py-1 rounded-full bg-slate-950/85 border border-cyan-500/40 text-[10px] text-cyan-300 animate-pulse">
+          <div className="px-2.5 py-1 rounded-full bg-white/95 border border-vcamp-border text-[10px] font-semibold text-vcamp-primary shadow-sm animate-pulse">
             Loading 3D Character...
           </div>
         </div>
       )}
 
       <Canvas
-        camera={{ position: [0, 0, 4.0], fov: 40, near: 0.1, far: 50 }}
+        frameloop={shouldRenderCanvas ? 'always' : 'never'}
+        shadows="soft"
+        dpr={[1, 1.5]}
+        camera={{ position: [0, 0.05, 4.0], fov: 40, near: 0.1, far: 50 }}
         gl={{
           alpha: true,
           antialias: true,
           powerPreference: 'high-performance',
           preserveDrawingBuffer: false,
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1.0,
         }}
         style={{ background: 'transparent' }}
       >
-        {/* Studio & Natural Humanoid Lighting */}
-        <ambientLight intensity={isGlbCharacter ? 0.95 : 0.75} />
-        <hemisphereLight args={['#e2e8f0', '#1e293b', isGlbCharacter ? 0.85 : 0.3]} />
-        <directionalLight position={[3, 4, 4]} intensity={isGlbCharacter ? 1.65 : 1.5} castShadow />
-        <directionalLight position={[-3, 2, -2]} intensity={0.65} color="#00f2fe" />
-        <pointLight position={[0, -1, 1]} intensity={0.6} color="#06b6d4" />
+        <StudioLighting environmentIntensity={isGlbCharacter ? 0.48 : 0.4} lightTheme />
 
-        {/* Active 3D Companion Character */}
-        {isGlbCharacter ? (
-          <GlbCharacterModel characterId={selectedCharacterId} enableDesktopTransform />
-        ) : (
-          <CompanionModel pointerPosition={pointer} />
-        )}
+        {!isSuspendedByModal &&
+          (isGlbCharacter ? (
+            <>
+              <GlbCharacterModel key={selectedCharacterId} characterId={selectedCharacterId} enableDesktopTransform />
+              <GroundedContactShadow y={-1.1} radius={0.68} />
+            </>
+          ) : (
+            <CompanionModel pointerPosition={pointer} />
+          ))}
       </Canvas>
     </div>
   );

@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::time::sleep;
 
@@ -10,6 +10,15 @@ use super::monitor::{
 
 static ACTIVE_OPERATION_ID: AtomicU64 = AtomicU64::new(0);
 static IS_MOVING: AtomicBool = AtomicBool::new(false);
+static IS_PAUSED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_movement_paused(paused: bool) {
+    IS_PAUSED.store(paused, Ordering::SeqCst);
+}
+
+pub fn is_movement_paused() -> bool {
+    IS_PAUSED.load(Ordering::SeqCst)
+}
 
 pub fn get_next_op_id() -> u64 {
     IS_MOVING.store(true, Ordering::SeqCst);
@@ -76,15 +85,25 @@ pub fn spawn_continuous_walk(
     tauri::async_runtime::spawn(async move {
         let Some(window) = app.get_webview_window("main") else { return; };
         let frame_duration = Duration::from_millis(16); // 60 FPS
-        let dt = 0.016;
 
         let mut current_dir_x = if dir_x != 0.0 { dir_x.signum() } else { 1.0 };
         let mut current_dir_y = dir_y.signum();
+        let mut last_tick = Instant::now();
 
         // Emit initial direction
         let _ = window.emit("vcamp:movement-direction", current_dir_x);
 
         while is_op_active(op_id) {
+            let now = Instant::now();
+            let dt = now.duration_since(last_tick).as_secs_f64().clamp(0.001, 0.05);
+            last_tick = now;
+
+            if is_movement_paused() {
+                sleep(frame_duration).await;
+                last_tick = Instant::now();
+                continue;
+            }
+
             let (min_x, min_y, max_x, max_y) = get_active_bounds(&window, &boundary_mode);
 
             if let Ok(pos) = window.outer_position() {
@@ -157,15 +176,26 @@ pub fn spawn_move_to_point(
         let dir_x = if target_x >= start_x { 1.0 } else { -1.0 };
         let _ = window.emit("vcamp:movement-direction", dir_x);
 
-        let total_frames = ((duration_ms as f64 / 16.0).max(1.0)) as usize;
+        let total_sec = (duration_ms as f64 / 1000.0).max(0.05);
+        let mut elapsed_sec = 0.0;
+        let mut last_tick = Instant::now();
         let frame_duration = Duration::from_millis(16);
 
-        for frame in 0..=total_frames {
+        while elapsed_sec < total_sec {
             if !is_op_active(op_id) {
                 return;
             }
+            let now = Instant::now();
+            let dt = now.duration_since(last_tick).as_secs_f64().clamp(0.001, 0.05);
+            last_tick = now;
+            if is_movement_paused() {
+                sleep(frame_duration).await;
+                last_tick = Instant::now();
+                continue;
+            }
+            elapsed_sec = (elapsed_sec + dt).min(total_sec);
 
-            let progress = frame as f64 / total_frames as f64;
+            let progress = (elapsed_sec / total_sec).clamp(0.0, 1.0);
             let eased = ease_in_out_quad(progress);
 
             let curr_x = start_x + (target_x - start_x) * eased;
@@ -184,7 +214,7 @@ pub fn spawn_move_to_point(
                 "progress": progress,
             }));
 
-            if frame < total_frames {
+            if elapsed_sec < total_sec {
                 sleep(frame_duration).await;
             }
         }
@@ -210,15 +240,26 @@ pub fn spawn_jump(app: AppHandle, peak_height: f64, duration_ms: u64) {
             (24.0, 700.0)
         };
 
-        let total_frames = ((duration_ms as f64 / 16.0).max(1.0)) as usize;
+        let total_sec = (duration_ms as f64 / 1000.0).max(0.05);
+        let mut elapsed_sec = 0.0;
+        let mut last_tick = Instant::now();
         let frame_duration = Duration::from_millis(16);
 
-        for frame in 0..=total_frames {
+        while elapsed_sec < total_sec {
             if !is_op_active(op_id) {
                 return;
             }
+            let now = Instant::now();
+            let dt = now.duration_since(last_tick).as_secs_f64().clamp(0.001, 0.05);
+            last_tick = now;
+            if is_movement_paused() {
+                sleep(frame_duration).await;
+                last_tick = Instant::now();
+                continue;
+            }
+            elapsed_sec = (elapsed_sec + dt).min(total_sec);
 
-            let progress = frame as f64 / total_frames as f64;
+            let progress = (elapsed_sec / total_sec).clamp(0.0, 1.0);
             let offset_y = parabolic_arc(progress, peak_height);
             let current_y = base_y + offset_y;
 
@@ -233,10 +274,10 @@ pub fn spawn_jump(app: AppHandle, peak_height: f64, duration_ms: u64) {
                 "y": current_y,
                 "offset_y": offset_y,
                 "progress": progress,
-                "is_jumping": true,
+                "is_jumping": progress < 1.0,
             }));
 
-            if frame < total_frames {
+            if elapsed_sec < total_sec {
                 sleep(frame_duration).await;
             }
         }
@@ -338,9 +379,19 @@ pub fn spawn_follow_cursor(app: AppHandle, standoff_px: f64, speed_px: f64) {
 
     tauri::async_runtime::spawn(async move {
         let Some(window) = app.get_webview_window("main") else { return; };
-        let dt = 0.016;
+        let mut last_tick = Instant::now();
 
         while is_op_active(op_id) {
+            let now = Instant::now();
+            let dt = now.duration_since(last_tick).as_secs_f64().clamp(0.001, 0.05);
+            last_tick = now;
+
+            if is_movement_paused() {
+                sleep(Duration::from_millis(16)).await;
+                last_tick = Instant::now();
+                continue;
+            }
+
             let scale = window.current_monitor().ok().flatten().map(|m| m.scale_factor()).unwrap_or(1.0);
 
             if let (Ok(win_pos), Ok(cursor_pos)) = (window.outer_position(), window.cursor_position()) {
@@ -361,10 +412,11 @@ pub fn spawn_follow_cursor(app: AppHandle, standoff_px: f64, speed_px: f64) {
                     let _ = window.emit("vcamp:movement-direction", dir_x);
 
                     let move_dist = (speed_px * dt).min(dist - standoff_px);
-                    let angle = dx.atan2(dy);
+                    let dir_norm_x = dx / dist;
+                    let dir_norm_y = dy / dist;
 
-                    let next_x = curr_x + angle.cos() * move_dist;
-                    let next_y = curr_y + angle.sin() * move_dist;
+                    let next_x = curr_x + dir_norm_x * move_dist;
+                    let next_y = curr_y + dir_norm_y * move_dist;
 
                     let _ = window.set_position(tauri::Position::Logical(tauri::LogicalPosition {
                         x: next_x,
@@ -398,15 +450,26 @@ pub fn spawn_circle_motion(app: AppHandle, radius: f64, duration_ms: u64) {
             (500.0, 500.0)
         };
 
-        let total_frames = ((duration_ms as f64 / 16.0).max(1.0)) as usize;
+        let total_sec = (duration_ms as f64 / 1000.0).max(0.05);
+        let mut elapsed_sec = 0.0;
+        let mut last_tick = Instant::now();
         let frame_duration = Duration::from_millis(16);
 
-        for frame in 0..=total_frames {
+        while elapsed_sec < total_sec {
             if !is_op_active(op_id) {
                 return;
             }
+            let now = Instant::now();
+            let dt = now.duration_since(last_tick).as_secs_f64().clamp(0.001, 0.05);
+            last_tick = now;
+            if is_movement_paused() {
+                sleep(frame_duration).await;
+                last_tick = Instant::now();
+                continue;
+            }
+            elapsed_sec = (elapsed_sec + dt).min(total_sec);
 
-            let progress = frame as f64 / total_frames as f64;
+            let progress = (elapsed_sec / total_sec).clamp(0.0, 1.0);
             let angle = progress * 2.0 * std::f64::consts::PI;
 
             let curr_x = center_x + radius * (angle.sin());
@@ -426,7 +489,7 @@ pub fn spawn_circle_motion(app: AppHandle, radius: f64, duration_ms: u64) {
                 "progress": progress,
             }));
 
-            if frame < total_frames {
+            if elapsed_sec < total_sec {
                 sleep(frame_duration).await;
             }
         }

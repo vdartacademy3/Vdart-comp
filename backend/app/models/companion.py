@@ -20,7 +20,7 @@ class CompanionProfile(Base):
     system_prompt = Column(Text, nullable=True)
 
     # Character & Studio Persistence
-    selected_character_id = Column(String(80), default="vcamp_robot")
+    selected_character_id = Column(String(80), default="sheru_bhai")
     character_settings_json = Column(Text, nullable=True)
 
     # Modular AI Provider Settings (non-secret provider selection)

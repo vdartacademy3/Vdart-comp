@@ -1,10 +1,23 @@
-const API_BASE_URL = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:8000/api';
+/// <reference types="vite/client" />
+const RESOLVED_API_URL = (
+  import.meta.env.VITE_API_BASE_URL ||
+  import.meta.env.VITE_BACKEND_URL ||
+  ''
+)
+  .trim()
+  .replace(/\/+$/, '');
+const API_BASE_URL =
+  RESOLVED_API_URL || (import.meta.env.PROD ? '/api' : 'http://localhost:8000/api');
 
 class DashboardApiClient {
   private token: string | null = null;
 
   constructor() {
     this.token = localStorage.getItem('vcamp_dashboard_token');
+  }
+
+  public getBaseUrl(): string {
+    return API_BASE_URL;
   }
 
   public setToken(token: string | null) {
@@ -24,8 +37,9 @@ class DashboardApiClient {
   }
 
   public async request<T = any>(endpoint: string, options: RequestInit = {}): Promise<T> {
+    const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
     const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
+      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
       ...(options.headers as Record<string, string> || {}),
     };
 
@@ -72,6 +86,20 @@ class DashboardApiClient {
     return this.request<T>(endpoint, {
       method: 'PUT',
       body: data ? JSON.stringify(data) : undefined,
+    });
+  }
+
+  public patch<T = any>(endpoint: string, data?: any) {
+    return this.request<T>(endpoint, {
+      method: 'PATCH',
+      body: data ? JSON.stringify(data) : undefined,
+    });
+  }
+
+  public upload<T = any>(endpoint: string, formData: FormData) {
+    return this.request<T>(endpoint, {
+      method: 'POST',
+      body: formData,
     });
   }
 

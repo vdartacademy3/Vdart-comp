@@ -8,6 +8,7 @@ import { mapLegacyActionToCanonical } from '../characters/animationMapping';
 import { AnimationClipDescriptor, CharacterSettings } from '../characters/types';
 import { animationController } from '../services/animationController';
 import { localDataService } from '../services/localDataService';
+import { apiClient } from '../services/apiClient';
 
 export type CompanionAction =
   | 'idle'
@@ -149,8 +150,9 @@ interface CompanionStore {
   movementDirection: number; // 1 = right, -1 = left
   isHovering: boolean;
 
-  // Multi-Character Registry & Studio State
+  // Multi-Character Registry & Personalization State
   activeDashboardTab: string;
+  companionNickname: string;
   selectedCharacterId: string;
   defaultCharacterId: string;
   characterSettings: Record<string, CharacterSettings>;
@@ -159,7 +161,10 @@ interface CompanionStore {
   characterLoadError: string | null;
 
   setActiveDashboardTab: (tab: string) => void;
+  setCompanionNickname: (nickname: string) => void;
   openCharacterStudio: () => void;
+  syncFromBackendProfile: () => Promise<void>;
+  savePersonalPreferencesToBackend: (patch: { nickname?: string; selectedCharacterId?: string }) => Promise<void>;
 
   setState: (state: CompanionState) => void;
   setCentralState: (state: CentralRobotState) => void;
@@ -210,12 +215,22 @@ Language Guidelines:
 3. Keep responses conversational, concise, and helpful for a desktop companion.
 4. Your tone is supportive, intelligent, polite, and energetic.`;
 
-const DEFAULT_GROQ_API_KEY = ((import.meta as any).env?.VITE_GROQ_API_KEY as string) || '';
-const DEFAULT_GROQ_MODEL = ((import.meta as any).env?.VITE_GROQ_MODEL as string) || 'qwen/qwen3.8-27b';
+// Never embed provider API keys inside distributed frontend bundles
+const DEFAULT_GROQ_API_KEY = '';
+const DEFAULT_GROQ_MODEL = ((import.meta as any).env?.VITE_GROQ_MODEL as string) || 'llama-3.3-70b-versatile';
 
 const CHAR_SELECTED_KEY = 'vcamp_selected_character';
 const CHAR_DEFAULT_KEY = 'vcamp_default_character';
 const CHAR_SETTINGS_KEY = 'vcamp_character_settings';
+const COMPANION_NICKNAME_KEY = 'vcamp_companion_nickname';
+
+function loadSavedNickname(): string {
+  try {
+    const val = localStorage.getItem(COMPANION_NICKNAME_KEY);
+    if (val && val.trim().length >= 2) return val.trim().slice(0, 30);
+  } catch {}
+  return 'VCamp';
+}
 
 function loadSavedCharacterId(key: string, fallback: string): string {
   try {
@@ -274,7 +289,8 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
   jumpState: { isJumping: false, progress: 0 },
   movementDirection: 1,
   isHovering: false,
-  activeDashboardTab: 'overview',
+  activeDashboardTab: 'companion',
+  companionNickname: loadSavedNickname(),
   selectedCharacterId: initialSelectedCharId,
   defaultCharacterId: initialDefaultCharId,
   characterSettings: initialCharSettings,
@@ -451,9 +467,10 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
   },
   setIsSpeaking: (isSpeaking) => {
     const prev = get().isSpeaking;
-    if (isSpeaking && !prev) {
+    const flags = animationController.getLifecycleFlags();
+    if (isSpeaking && !prev && !flags.isTTSActive) {
       animationController.onTTSStart();
-    } else if (!isSpeaking && prev) {
+    } else if (!isSpeaking && prev && flags.isTTSActive) {
       animationController.onTTSEnd();
     }
     set({ 
@@ -525,9 +542,63 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
   },
   setLastPosition: (lastPosition) => set({ lastPosition }),
   setActiveDashboardTab: (activeDashboardTab) => set({ activeDashboardTab }),
-  openCharacterStudio: () => set({ isDashboardOpen: true, activeDashboardTab: 'character_studio' }),
+  setCompanionNickname: (nickname) => {
+    const cleaned = (nickname || '').trim().replace(/\s+/g, ' ').slice(0, 30) || 'VCamp';
+    try {
+      localStorage.setItem(COMPANION_NICKNAME_KEY, cleaned);
+    } catch {}
+    void localDataService.saveItem('vcamp_character_prefs', {
+      selectedCharacterId: get().selectedCharacterId,
+      defaultCharacterId: get().defaultCharacterId,
+      characterSettings: get().characterSettings,
+      companionNickname: cleaned,
+    });
+    set({ companionNickname: cleaned });
+  },
+  openCharacterStudio: () => set({ isDashboardOpen: true, activeDashboardTab: 'avatar' }),
+  syncFromBackendProfile: async () => {
+    const token = apiClient.getToken();
+    if (!token || token.startsWith('local_')) return;
+    try {
+      const profile = await apiClient.get<{
+        companion_name?: string;
+        nickname?: string;
+        selected_character_id?: string;
+        selected_avatar?: string;
+      }>('/companion/profile');
+      const nextNick = (profile.nickname || profile.companion_name || '').trim();
+      const nextChar = profile.selected_avatar || profile.selected_character_id;
+      if (nextNick && nextNick.length >= 2) {
+        get().setCompanionNickname(nextNick);
+      }
+      if (nextChar) {
+        const resolved = getCharacterById(nextChar).id;
+        get().setSelectedCharacterId(resolved);
+        get().setDefaultCharacterId(resolved);
+      }
+    } catch {
+      // Keep cached local preferences if backend is temporarily unreachable
+    }
+  },
+  savePersonalPreferencesToBackend: async (patch) => {
+    const token = apiClient.getToken();
+    if (!token || token.startsWith('local_')) return;
+    const body: Record<string, string> = {};
+    if (patch.nickname) {
+      body.nickname = patch.nickname;
+      body.companion_name = patch.nickname;
+    }
+    if (patch.selectedCharacterId) {
+      body.selected_avatar = patch.selectedCharacterId;
+      body.selected_character_id = patch.selectedCharacterId;
+    }
+    if (Object.keys(body).length === 0) return;
+    await apiClient.put('/companion/profile', body);
+  },
   setSelectedCharacterId: (id) => {
     const resolved = getCharacterById(id).id;
+    const prevSelected = get().selectedCharacterId;
+    const prevStatus = get().characterLoadStatus;
     try {
       localStorage.setItem(CHAR_SELECTED_KEY, resolved);
     } catch {}
@@ -535,16 +606,20 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
       selectedCharacterId: resolved,
       defaultCharacterId: get().defaultCharacterId,
       characterSettings: get().characterSettings,
+      companionNickname: get().companionNickname,
     });
     const charSpeed = get().characterSettings[resolved]?.animationSpeed ?? DEFAULT_CHARACTER_SETTINGS.animationSpeed;
     animationController.reset('system');
     animationController.setPlaybackSpeed(charSpeed);
+
+    // If re-selecting the already loaded character, keep it ready instead of hanging on 'loading'
+    const keepReady = prevSelected === resolved && prevStatus === 'ready';
     set({
       selectedCharacterId: resolved,
       hasCustomModel: resolved !== 'vcamp_robot',
-      hasModelLoaded: resolved === 'vcamp_robot',
+      hasModelLoaded: resolved === 'vcamp_robot' || keepReady,
       modelError: null,
-      characterLoadStatus: resolved === 'vcamp_robot' ? 'ready' : 'loading',
+      characterLoadStatus: resolved === 'vcamp_robot' || keepReady ? 'ready' : 'loading',
       characterLoadError: null,
     });
   },
@@ -557,6 +632,7 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
       selectedCharacterId: get().selectedCharacterId,
       defaultCharacterId: resolved,
       characterSettings: get().characterSettings,
+      companionNickname: get().companionNickname,
     });
     set({ defaultCharacterId: resolved });
   },
@@ -571,6 +647,7 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
       selectedCharacterId: get().selectedCharacterId,
       defaultCharacterId: get().defaultCharacterId,
       characterSettings: nextMap,
+      companionNickname: get().companionNickname,
     });
     if (id === get().selectedCharacterId && typeof patch.animationSpeed === 'number') {
       animationController.setPlaybackSpeed(patch.animationSpeed);
@@ -586,6 +663,7 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
       selectedCharacterId: get().selectedCharacterId,
       defaultCharacterId: get().defaultCharacterId,
       characterSettings: nextMap,
+      companionNickname: get().companionNickname,
     });
     if (id === get().selectedCharacterId) {
       animationController.reset('studio');
@@ -624,6 +702,7 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
       selectedCharacterId?: string;
       defaultCharacterId?: string;
       characterSettings?: Record<string, CharacterSettings>;
+      companionNickname?: string;
     } | null>('vcamp_character_prefs', null);
     if (charPrefs) {
       const resolvedSelected = charPrefs.selectedCharacterId
@@ -637,6 +716,10 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
         animationController.setPlaybackSpeed(mergedSettings[resolvedSelected].animationSpeed);
       }
       set({
+        companionNickname:
+          charPrefs.companionNickname && charPrefs.companionNickname.trim().length >= 2
+            ? charPrefs.companionNickname.trim()
+            : get().companionNickname,
         selectedCharacterId: resolvedSelected,
         defaultCharacterId: resolvedDefault,
         characterSettings: mergedSettings,

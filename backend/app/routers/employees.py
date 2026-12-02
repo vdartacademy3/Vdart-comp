@@ -1,5 +1,6 @@
-from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models.user import Employee, EmployeeRole, AuditLog
@@ -10,19 +11,46 @@ from ..auth.dependencies import get_current_employee, require_admin, require_sup
 
 router = APIRouter(prefix="/employees", tags=["Employee Management"])
 
+
+def _clean_optional_str(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped if stripped else None
+
+
 @router.get("", response_model=List[EmployeeResponse])
 def list_employees(
+    search: Optional[str] = None,
+    attendance_status: Optional[str] = None,
     current_employee: Employee = Depends(require_admin),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
-    """Admin / Super Admin endpoint to list all employees."""
-    return db.query(Employee).all()
+    """Admin / Super Admin endpoint to list and search employees."""
+    query = db.query(Employee)
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        query = query.filter(
+            or_(
+                Employee.full_name.ilike(term),
+                Employee.email.ilike(term),
+                Employee.username.ilike(term),
+                Employee.employee_code.ilike(term),
+                Employee.team.ilike(term),
+                Employee.project.ilike(term),
+                Employee.attendance_status.ilike(term),
+            )
+        )
+    if attendance_status and attendance_status.strip() and attendance_status.lower() != "all":
+        query = query.filter(Employee.attendance_status == attendance_status.strip())
+    return query.order_by(Employee.id.asc()).all()
+
 
 @router.post("", response_model=EmployeeResponse)
 def create_employee(
     request: AdminCreateEmployeeRequest,
     current_employee: Employee = Depends(require_admin),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     """Admin endpoint to create a new employee account."""
     if db.query(Employee).filter(Employee.email == request.email).first():
@@ -30,13 +58,21 @@ def create_employee(
     if db.query(Employee).filter(Employee.username == request.username).first():
         raise HTTPException(status_code=400, detail="Username already taken")
 
+    clean_emp_code = _clean_optional_str(request.employee_code)
+    if clean_emp_code and db.query(Employee).filter(Employee.employee_code == clean_emp_code).first():
+        raise HTTPException(status_code=400, detail="Employee ID already assigned to another employee")
+
     new_emp = Employee(
         email=request.email,
         username=request.username,
         full_name=request.full_name,
         hashed_password=hash_password(request.password),
         role=request.role or EmployeeRole.EMPLOYEE,
-        department=request.department or "Engineering"
+        employee_code=clean_emp_code,
+        department=request.department or "Engineering",
+        team=_clean_optional_str(request.team),
+        project=_clean_optional_str(request.project),
+        attendance_status=_clean_optional_str(request.attendance_status) or "Active",
     )
     db.add(new_emp)
     
@@ -69,13 +105,10 @@ def get_employee(
 def update_employee(
     employee_id: int,
     update_data: EmployeeUpdate,
-    current_employee: Employee = Depends(get_current_employee),
+    current_employee: Employee = Depends(require_admin),
     db: Session = Depends(get_db)
 ):
-    # Only allow self or admin
-    if current_employee.id != employee_id and current_employee.role not in [EmployeeRole.ADMIN, EmployeeRole.SUPER_ADMIN]:
-        raise HTTPException(status_code=403, detail="Not authorized to edit this employee")
-
+    """Admin / HR endpoint to update employee directory, Employee ID, team, project, attendance, or status."""
     emp = db.query(Employee).filter(Employee.id == employee_id).first()
     if not emp:
         raise HTTPException(status_code=404, detail="Employee not found")
@@ -84,6 +117,25 @@ def update_employee(
         emp.full_name = update_data.full_name
     if update_data.department is not None:
         emp.department = update_data.department
+    if update_data.employee_code is not None:
+        if current_employee.role not in [EmployeeRole.ADMIN, EmployeeRole.SUPER_ADMIN]:
+            raise HTTPException(status_code=403, detail="Only Admins can update Employee ID")
+        clean_code = _clean_optional_str(update_data.employee_code)
+        if clean_code:
+            existing_code = (
+                db.query(Employee)
+                .filter(Employee.employee_code == clean_code, Employee.id != emp.id)
+                .first()
+            )
+            if existing_code:
+                raise HTTPException(status_code=400, detail="Employee ID already assigned to another employee")
+        emp.employee_code = clean_code
+    if update_data.team is not None:
+        emp.team = _clean_optional_str(update_data.team)
+    if update_data.project is not None:
+        emp.project = _clean_optional_str(update_data.project)
+    if update_data.attendance_status is not None:
+        emp.attendance_status = _clean_optional_str(update_data.attendance_status) or "Active"
     
     # Role updates require Super Admin
     if update_data.role is not None:

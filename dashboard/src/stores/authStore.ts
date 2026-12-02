@@ -3,11 +3,14 @@ import { apiClient } from '../services/apiClient';
 
 export interface EmployeeUser {
   id: number;
+  employee_code?: string | null;
   email: string;
   username: string;
   full_name: string;
   role: 'SUPER_ADMIN' | 'ADMIN' | 'EMPLOYEE';
   department: string;
+  team?: string | null;
+  project?: string | null;
 }
 
 interface AuthStore {
@@ -37,11 +40,14 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       apiClient.setToken(data.access_token);
       const user: EmployeeUser = {
         id: data.employee_id,
+        employee_code: data.employee_code,
         email: data.email,
         username: data.username,
         full_name: data.full_name,
         role: data.role,
         department: data.department,
+        team: data.team,
+        project: data.project,
       };
       set({
         isAuthenticated: true,
@@ -81,11 +87,14 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       const me = await apiClient.get('/auth/me');
       const user: EmployeeUser = {
         id: me.id,
+        employee_code: me.employee_code,
         email: me.email,
         username: me.username,
         full_name: me.full_name,
         role: me.role,
         department: me.department,
+        team: me.team,
+        project: me.project,
       };
       set({
         isAuthenticated: true,

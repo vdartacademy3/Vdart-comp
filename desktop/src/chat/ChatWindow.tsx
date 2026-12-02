@@ -1,6 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { MessageList } from './MessageList';
 import { MessageInput } from './MessageInput';
+import { ActionControlsPanel } from '../companion/ActionControlsPanel';
+import {
+  animationController,
+  AnimationControllerState,
+  playAction,
+} from '../services/animationController';
 import { useCompanionStore } from '../stores/companionStore';
 import { useConversationStore } from '../stores/conversationStore';
 import {
@@ -11,7 +17,7 @@ import {
   saveAIBaseUrl,
   saveAIProvider,
 } from '../services/aiProviderService';
-import { X, Trash2, Key, Maximize2 } from 'lucide-react';
+import { X, Trash2, Key, Maximize2, Sparkles } from 'lucide-react';
 
 interface ChatWindowProps {
   style?: React.CSSProperties;
@@ -30,10 +36,20 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ style, className, embedd
     setGroqModel,
     setIsDashboardOpen,
     setActiveDashboardTab,
+    characterDescriptors,
+    selectedCharacterId,
   } = useCompanionStore();
   const { clearMessages } = useConversationStore();
 
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
+  const [showActionsPanel, setShowActionsPanel] = useState(true);
+  const [animState, setAnimState] = useState<AnimationControllerState>(() =>
+    animationController.getState()
+  );
+
+  useEffect(() => {
+    return animationController.subscribe((next) => setAnimState(next));
+  }, []);
   const [provider, setProvider] = useState<AIProviderId>(() => getSavedAIProvider());
   const [baseUrl, setBaseUrl] = useState(() => getSavedAIBaseUrl());
   const [tempApiKey, setTempApiKey] = useState(groqApiKey);
@@ -60,13 +76,31 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ style, className, embedd
       <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-vcamp-border bg-white select-none">
         <div className="flex items-center gap-2">
           <span className="w-2.5 h-2.5 rounded-full bg-vcamp-primary inline-block" />
-          <span className="font-bold text-xs text-vcamp-text tracking-tight">VCamp Assistant</span>
+          <span className="font-bold text-xs text-vcamp-text tracking-tight">
+            {useCompanionStore.getState().companionNickname === 'VCamp'
+              ? 'VCamp Assistant'
+              : useCompanionStore.getState().companionNickname}
+          </span>
           <span className="text-[10px] px-2 py-0.5 rounded-full bg-vcamp-secondary text-vcamp-primary font-semibold uppercase">
             {state}
           </span>
         </div>
 
         <div className="flex items-center gap-1 text-vcamp-muted">
+          <button
+            type="button"
+            onClick={() => setShowActionsPanel((prev) => !prev)}
+            data-testid="chat-actions-toggle"
+            className={`p-1.5 rounded-lg transition-colors ${
+              showActionsPanel
+                ? 'bg-vcamp-primary text-white'
+                : 'hover:text-vcamp-primary hover:bg-vcamp-secondary'
+            }`}
+            title="Character Actions"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -84,11 +118,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ style, className, embedd
             <button
               type="button"
               onClick={() => {
-                setActiveDashboardTab('overview');
+                setActiveDashboardTab('companion');
                 setIsDashboardOpen(true);
               }}
               className="p-1.5 hover:text-vcamp-primary hover:bg-vcamp-secondary rounded-lg transition-colors"
-              title="Open Full Application Workspace"
+              title="Open My Companion"
             >
               <Maximize2 className="w-3.5 h-3.5" />
             </button>
@@ -199,6 +233,25 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ style, className, embedd
             >
               Save
             </button>
+          </div>
+        </div>
+      )}
+
+      {showActionsPanel && (
+        <div className="p-2 bg-slate-50 border-b border-vcamp-border space-y-1.5 shrink-0">
+          <div className="flex items-center justify-between text-[10px] font-semibold text-vcamp-muted px-0.5">
+            <span>CHARACTER ACTIONS (3-4s)</span>
+            <span className="text-vcamp-primary font-mono">{animState.activeState}</span>
+          </div>
+          <div className="max-h-24 overflow-y-auto pr-0.5">
+            <ActionControlsPanel
+              compact
+              activeState={animState.activeState}
+              descriptors={selectedCharacterId !== 'vcamp_robot' ? characterDescriptors : []}
+              onSelectAction={(_state, actionKey) =>
+                playAction(actionKey, { source: 'studio', loopOverride: 'auto' })
+              }
+            />
           </div>
         </div>
       )}
