@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import sys
 from datetime import datetime
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
@@ -15,7 +16,12 @@ from ..config import settings
 
 router = APIRouter(prefix="/system", tags=["System & Diagnostics"])
 
-QUESTIONS_FILE = Path(__file__).resolve().parent.parent.parent.parent / "data" / "questions_db.json"
+_BUNDLED_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent.parent.parent))
+QUESTIONS_FILE = (
+    _BUNDLED_ROOT / "data" / "questions_db.json"
+    if (_BUNDLED_ROOT / "data" / "questions_db.json").exists()
+    else Path(__file__).resolve().parent.parent.parent.parent / "data" / "questions_db.json"
+)
 
 
 @router.get("/health")

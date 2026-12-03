@@ -1,19 +1,10 @@
 /**
- * Thin wrappers around Tauri invoke calls so UI & services degrade cleanly in browser mode.
+ * Desktop native helper functions wrapping Electron IPC & Tauri commands cleanly.
  */
-const isTauri = (): boolean =>
-  typeof window !== 'undefined' &&
-  Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
-
-async function safeInvoke<T>(command: string, args?: Record<string, unknown>, fallback?: T): Promise<T> {
-  if (!isTauri()) return fallback as T;
-  try {
-    const { invoke } = await import('@tauri-apps/api/core');
-    return await invoke<T>(command, args);
-  } catch {
-    return fallback as T;
-  }
-}
+import {
+  invokeDesktopCommand,
+  showNativeDesktopNotification,
+} from './desktopBridge';
 
 export interface NativeDeviceIdentity {
   fingerprint_hash: string;
@@ -22,31 +13,43 @@ export interface NativeDeviceIdentity {
 }
 
 export const get_autostart_enabled = (): Promise<boolean> =>
-  safeInvoke<boolean>('get_autostart_enabled', undefined, false);
+  invokeDesktopCommand<boolean>('get_autostart_enabled', undefined, false);
 
 export const set_autostart_enabled = (enabled: boolean): Promise<boolean> =>
-  safeInvoke<boolean>('set_autostart_enabled', { enabled }, false);
+  invokeDesktopCommand<boolean>('set_autostart_enabled', { enabled }, false);
 
 export const hide_companion_window = (): Promise<void> =>
-  safeInvoke<void>('hide_companion', undefined, undefined);
+  invokeDesktopCommand<void>('hide_companion', undefined, undefined);
 
 export const show_companion_window = (): Promise<void> =>
-  safeInvoke<void>('show_companion', undefined, undefined);
+  invokeDesktopCommand<void>('show_companion', undefined, undefined);
+
+export const minimize_companion_window = (): Promise<void> =>
+  invokeDesktopCommand<void>('minimize_window', undefined, undefined);
+
+export const toggle_maximize_window = (): Promise<boolean> =>
+  invokeDesktopCommand<boolean>('toggle_maximize_window', undefined, false);
+
+export const is_window_maximized = (): Promise<boolean> =>
+  invokeDesktopCommand<boolean>('is_window_maximized', undefined, false);
 
 export const set_always_on_top = (enabled: boolean): Promise<boolean> =>
-  safeInvoke<boolean>('set_always_on_top', { enabled }, enabled);
+  invokeDesktopCommand<boolean>('set_always_on_top', { enabled }, enabled);
 
 export const set_click_through = (enabled: boolean): Promise<boolean> =>
-  safeInvoke<boolean>('set_click_through', { enabled }, enabled);
+  invokeDesktopCommand<boolean>('set_click_through', { enabled }, enabled);
 
 export const set_native_animation_paused = (paused: boolean): Promise<boolean> =>
-  safeInvoke<boolean>('set_animation_paused', { paused }, paused);
+  invokeDesktopCommand<boolean>('set_animation_paused', { paused }, paused);
 
 export const exit_vcamp_app = (): Promise<void> =>
-  safeInvoke<void>('exit_vcamp', undefined, undefined);
+  invokeDesktopCommand<void>('exit_vcamp', undefined, undefined);
 
 export const get_native_device_identity = (): Promise<NativeDeviceIdentity | null> =>
-  safeInvoke<NativeDeviceIdentity | null>('get_device_identity', undefined, null);
+  invokeDesktopCommand<NativeDeviceIdentity | null>('get_device_identity', undefined, null);
 
 export const get_system_idle_seconds = (): Promise<number> =>
-  safeInvoke<number>('get_system_idle_seconds', undefined, 0);
+  invokeDesktopCommand<number>('get_system_idle_seconds', undefined, 0);
+
+export const show_desktop_notification = (title: string, body: string): void =>
+  showNativeDesktopNotification(title, body);

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { apiClient } from '../services/apiClient';
+import { isElectronApp } from '../services/desktopBridge';
 import { useCompanionStore } from './companionStore';
 
 export interface EmployeeUser {
@@ -13,6 +14,7 @@ export interface EmployeeUser {
 }
 
 const LOCAL_USER_KEY = 'vcamp_local_user_session';
+const EXPLICIT_LOGOUT_KEY = 'vcamp_explicit_logout';
 
 interface AuthStore {
   isAuthenticated: boolean;
@@ -50,6 +52,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
       const data = await apiClient.post('/auth/login', { login: loginStr, password });
       apiClient.setToken(data.access_token);
       localStorage.removeItem(LOCAL_USER_KEY);
+      localStorage.removeItem(EXPLICIT_LOGOUT_KEY);
       const user: EmployeeUser = {
         id: data.employee_id,
         email: data.email,
@@ -120,6 +123,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
     const localTok = `local_${Date.now()}`;
     apiClient.setToken(localTok);
     try {
+      localStorage.removeItem(EXPLICIT_LOGOUT_KEY);
       localStorage.setItem(LOCAL_USER_KEY, JSON.stringify(user));
     } catch {}
     set({
@@ -142,6 +146,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
     apiClient.setToken(null);
     try {
       localStorage.removeItem(LOCAL_USER_KEY);
+      localStorage.setItem(EXPLICIT_LOGOUT_KEY, '1');
     } catch {}
     set({
       isAuthenticated: false,
@@ -165,6 +170,37 @@ export const useAuthStore = create<AuthStore>((set) => ({
     }
 
     if (!token || token.startsWith('local_')) {
+      // On first launch inside Electron desktop app, automatically start desktop companion session
+      // so the 3D character (Sheru Bhai) and attendance monitoring initialize immediately without login friction.
+      let explicitLogout = false;
+      try {
+        explicitLogout = localStorage.getItem(EXPLICIT_LOGOUT_KEY) === '1';
+      } catch {}
+      if (isElectronApp() && !explicitLogout) {
+        const user: EmployeeUser = {
+          id: 1,
+          email: 'desktop@vcamp.local',
+          username: 'vcamp_desktop_user',
+          full_name: 'VDart Employee',
+          role: 'EMPLOYEE',
+          department: 'Engineering',
+          mode: 'local',
+        };
+        const autoTok = `local_${Date.now()}`;
+        apiClient.setToken(autoTok);
+        try {
+          localStorage.setItem(LOCAL_USER_KEY, JSON.stringify(user));
+        } catch {}
+        set({
+          isAuthenticated: true,
+          employee: user,
+          token: autoTok,
+          authMode: 'local',
+          isLoading: false,
+          error: null,
+        });
+        return true;
+      }
       set({ isAuthenticated: false, employee: null });
       return false;
     }

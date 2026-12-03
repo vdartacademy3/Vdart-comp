@@ -191,6 +191,7 @@ export const HRAttendanceModule: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<string>('All');
   const [otFilter, setOtFilter] = useState<string>('All OT');
   const [searchTerm, setSearchTerm] = useState<string>('');
+  const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [page, setPage] = useState<number>(1);
   const pageSize = 20;
 
@@ -284,7 +285,7 @@ export const HRAttendanceModule: React.FC = () => {
       if (projectFilter !== 'all') qs.set('project', projectFilter);
       if (statusFilter !== 'All') qs.set('status', statusFilter);
       if (otFilter !== 'All OT') qs.set('ot_status', otFilter);
-      if (searchTerm.trim()) qs.set('search', searchTerm.trim());
+      if (debouncedSearch.trim()) qs.set('search', debouncedSearch.trim());
 
       const res = await apiClient.get<WeeklyMatrixResponse>(`/attendance/hr/weekly?${qs.toString()}`);
       if (seq === requestSeqRef.current) {
@@ -307,7 +308,7 @@ export const HRAttendanceModule: React.FC = () => {
       const qs = new URLSearchParams();
       if (teamFilter !== 'all') qs.set('team', teamFilter);
       if (projectFilter !== 'all') qs.set('project', projectFilter);
-      if (searchTerm.trim()) qs.set('search', searchTerm.trim());
+      if (debouncedSearch.trim()) qs.set('search', debouncedSearch.trim());
       if (otRecordStatusFilter !== 'All') qs.set('status', otRecordStatusFilter);
       if (otStartDate) qs.set('start_date', otStartDate);
       if (otEndDate) qs.set('end_date', otEndDate);
@@ -345,8 +346,15 @@ export const HRAttendanceModule: React.FC = () => {
   };
 
   useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchTerm]);
+
+  useEffect(() => {
     void loadWeeklyAttendance(page);
-  }, [isAdmin, weekAnchor, teamFilter, projectFilter, statusFilter, otFilter, searchTerm, page]);
+  }, [isAdmin, weekAnchor, teamFilter, projectFilter, statusFilter, otFilter, debouncedSearch, page]);
 
   useEffect(() => {
     void loadAdminMetadata();
@@ -357,7 +365,7 @@ export const HRAttendanceModule: React.FC = () => {
     if (subTab === 'overtime') {
       void loadOvertimeSection();
     }
-  }, [subTab, otRecordStatusFilter, otStartDate, otEndDate, teamFilter, projectFilter, searchTerm]);
+  }, [subTab, otRecordStatusFilter, otStartDate, otEndDate, teamFilter, projectFilter, debouncedSearch]);
 
   useEffect(() => {
     if (!detailData && !decisionTarget) return;

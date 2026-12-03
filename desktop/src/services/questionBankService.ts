@@ -1,4 +1,3 @@
-import questionsData from '../data/questions_db.json';
 import { SentimentType } from '../stores/companionStore';
 
 export interface QuestionOption {
@@ -57,17 +56,41 @@ export const MOOD_TO_CATEGORIES: Record<string, string[]> = {
 
 export class QuestionBankService {
   private questions: QuestionItem[] = [];
-  private stats: QuestionBankStats;
+  private loaded = false;
+  private loadPromise: Promise<void> | null = null;
+  private stats: QuestionBankStats = {
+    total: 2000,
+    validated: 1556,
+    needsReview: 151,
+    flagged: 293,
+    categoryCounts: {},
+  };
 
-  constructor() {
-    this.questions = (questionsData.questions as QuestionItem[]) || [];
-    this.stats = {
-      total: questionsData.totalQuestions || 2000,
-      validated: questionsData.stats?.statusCounts?.validated || 1556,
-      needsReview: questionsData.stats?.statusCounts?.needs_review || 151,
-      flagged: questionsData.stats?.statusCounts?.flagged || 293,
-      categoryCounts: questionsData.stats?.categoryCounts || {},
-    };
+  public isLoaded(): boolean {
+    return this.loaded;
+  }
+
+  public async ensureLoaded(): Promise<void> {
+    if (this.loaded) return;
+    if (!this.loadPromise) {
+      this.loadPromise = import('../data/questions_db.json')
+        .then((mod) => {
+          const data: any = mod.default || mod;
+          this.questions = (data.questions as QuestionItem[]) || [];
+          this.stats = {
+            total: data.totalQuestions || this.questions.length || 2000,
+            validated: data.stats?.statusCounts?.validated || 1556,
+            needsReview: data.stats?.statusCounts?.needs_review || 151,
+            flagged: data.stats?.statusCounts?.flagged || 293,
+            categoryCounts: data.stats?.categoryCounts || {},
+          };
+          this.loaded = true;
+        })
+        .catch(() => {
+          this.loaded = true;
+        });
+    }
+    return this.loadPromise;
   }
 
   public getStats(): QuestionBankStats {

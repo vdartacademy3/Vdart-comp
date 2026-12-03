@@ -445,14 +445,13 @@ class ReminderService {
       store.setIsSleeping(false);
     }
 
-    // 3. Physically restore, unhide, and focus Tauri native window
-    if (typeof window !== 'undefined' && (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
-      import('@tauri-apps/api/core')
-        .then(({ invoke }) => {
-          invoke('restore_and_focus_companion').catch(() => {});
-        })
-        .catch(() => {});
-    }
+    // 3. Physically restore, unhide, and focus desktop native window + show OS notification
+    void import('./desktopBridge').then(({ invokeDesktopCommand, isDesktopApp, showNativeDesktopNotification }) => {
+      if (isDesktopApp()) {
+        invokeDesktopCommand('restore_and_focus_companion').catch(() => {});
+      }
+      showNativeDesktopNotification('VDart Companion Reminder', reminder.title || 'Scheduled Reminder');
+    });
 
     // 4. Trigger robot attentive emotion & greeting wave animation
     store.setEmotion('attentive', 8000);

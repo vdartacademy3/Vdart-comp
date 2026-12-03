@@ -4,9 +4,9 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
-    "preview": "vite preview"
+    "dev": "node ../scripts/node-mem-safe.mjs dev",
+    "build": "node ../scripts/node-mem-safe.mjs build",
+    "preview": "node ../scripts/node-mem-safe.mjs preview"
   },
   "dependencies": {
     "clsx": "^2.1.1",

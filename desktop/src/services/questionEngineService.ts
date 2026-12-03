@@ -367,6 +367,14 @@ class QuestionEngineService {
   }
 
   private triggerLocalIndirectFallback(): boolean {
+    if (!questionBankService.isLoaded()) {
+      void questionBankService.ensureLoaded().then(() => {
+        if (questionBankService.getAllQuestions().length > 0 && this.currentQuestion === null) {
+          this.triggerLocalIndirectFallback();
+        }
+      });
+      return false;
+    }
     const q = this.selectBestQuestion();
     if (!q) return false;
 

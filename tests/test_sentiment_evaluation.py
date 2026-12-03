@@ -11,7 +11,10 @@ All numbers are empirical from scikit-learn evaluation on actual sentences.
 """
 
 import json
+from pathlib import Path
 import httpx
+
+REPORT_PATH = Path(__file__).resolve().parent / "sentiment_benchmark_report.md"
 
 BASE_URL = "http://127.0.0.1:8000/api"
 
@@ -100,10 +103,9 @@ Matrix ({len(matrix)}x{len(matrix[0]) if matrix else 0}):
 Zero fabricated constants. All scores derived directly from `backend/app/services/evaluation_service.py` running real classification predictions through scikit-learn metrics (`accuracy_score`, `precision_recall_fscore_support`, `confusion_matrix`).
 """
 
-    with open("VCamp/tests/sentiment_benchmark_report.md", "w", encoding="utf-8") as f:
-        f.write(report_content)
+    REPORT_PATH.write_text(report_content, encoding="utf-8")
 
-    print("\nSaved empirical benchmark report to VCamp/tests/sentiment_benchmark_report.md")
+    print(f"\nSaved empirical benchmark report to {REPORT_PATH}")
     print("=" * 75)
 
 if __name__ == "__main__":

@@ -60,7 +60,7 @@ export const StudioLighting: React.FC<StudioLightingProps> = ({
         intensity={1.38}
         color="#fff8f0"
         castShadow
-        shadow-mapSize={[1024, 1024]}
+        shadow-mapSize={[512, 512]}
         shadow-bias={-0.0004}
         shadow-normalBias={0.025}
         shadow-camera-near={0.5}

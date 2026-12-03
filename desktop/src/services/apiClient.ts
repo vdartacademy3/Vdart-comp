@@ -1,4 +1,6 @@
 /// <reference types="vite/client" />
+import { getBundledBackendUrl } from './desktopBridge';
+
 const CONFIGURED_URL = (
   (import.meta.env.VCAMP_API_BASE_URL as string | undefined) ||
   import.meta.env.VITE_API_BASE_URL ||
@@ -25,10 +27,16 @@ class ApiClient {
   }
 
   public getBaseUrl(): string {
+    const bundledUrl = getBundledBackendUrl();
     try {
-      return (localStorage.getItem(BACKEND_URL_KEY) || DEFAULT_BACKEND_URL).replace(/\/+$/, '');
+      const stored = (localStorage.getItem(BACKEND_URL_KEY) || '').trim().replace(/\/+$/, '');
+      if (stored && (!bundledUrl || (!stored.includes('127.0.0.1') && !stored.includes('localhost')))) {
+        return stored;
+      }
+      if (bundledUrl) return bundledUrl;
+      return (stored || DEFAULT_BACKEND_URL).replace(/\/+$/, '');
     } catch {
-      return DEFAULT_BACKEND_URL;
+      return bundledUrl || DEFAULT_BACKEND_URL;
     }
   }
 

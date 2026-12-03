@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { apiClient } from '../services/apiClient';
 import { useAuthStore } from '../stores/authStore';
 import {
@@ -167,6 +167,9 @@ export const EmployeeManagementModule: React.FC = () => {
   };
 
   const handleToggleStatus = async (emp: EmployeeRecord) => {
+    if (emp.is_active && !window.confirm(`Deactivate "${emp.full_name}"? Their active sessions will be blocked from signing in.`)) {
+      return;
+    }
     try {
       await apiClient.put(`/employees/${emp.id}`, {
         is_active: !emp.is_active,
@@ -209,23 +212,25 @@ export const EmployeeManagementModule: React.FC = () => {
     );
   }
 
-  const term = searchTerm.trim().toLowerCase();
-  const filteredEmployees = employees.filter((e) => {
-    const matchesAttendance =
-      attendanceFilter === 'all' ||
-      (e.attendance_status || '').toLowerCase() === attendanceFilter.toLowerCase();
-    if (!matchesAttendance) return false;
-    if (!term) return true;
-    return (
-      e.full_name?.toLowerCase().includes(term) ||
-      e.email?.toLowerCase().includes(term) ||
-      e.username?.toLowerCase().includes(term) ||
-      (e.employee_code || '').toLowerCase().includes(term) ||
-      (e.team || '').toLowerCase().includes(term) ||
-      (e.project || '').toLowerCase().includes(term) ||
-      (e.attendance_status || '').toLowerCase().includes(term)
-    );
-  });
+  const filteredEmployees = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    return employees.filter((e) => {
+      const matchesAttendance =
+        attendanceFilter === 'all' ||
+        (e.attendance_status || '').toLowerCase() === attendanceFilter.toLowerCase();
+      if (!matchesAttendance) return false;
+      if (!term) return true;
+      return (
+        e.full_name?.toLowerCase().includes(term) ||
+        e.email?.toLowerCase().includes(term) ||
+        e.username?.toLowerCase().includes(term) ||
+        (e.employee_code || '').toLowerCase().includes(term) ||
+        (e.team || '').toLowerCase().includes(term) ||
+        (e.project || '').toLowerCase().includes(term) ||
+        (e.attendance_status || '').toLowerCase().includes(term)
+      );
+    });
+  }, [employees, attendanceFilter, searchTerm]);
 
   const attendanceBadgeClass = (status?: string | null) => {
     const s = (status || '').toLowerCase();

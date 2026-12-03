@@ -1,13 +1,16 @@
 import os
 import secrets
+import sys
 from pathlib import Path
 from pydantic import BaseModel
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
 
 
 def _load_dotenv() -> None:
-    """Populate os.environ from .env without overriding explicit environment variables."""
+    """Populate os.environ from .env in non-frozen source mode without overriding explicit env vars."""
+    if getattr(sys, "frozen", False):
+        return
     for candidate in (BASE_DIR / ".env", BASE_DIR.parent / ".env"):
         if not candidate.exists():
             continue
@@ -32,11 +35,12 @@ def _resolve_data_dir() -> Path:
     env_dir = os.getenv("VCAMP_DATA_DIR", "").strip()
     if env_dir:
         return Path(env_dir)
+    is_frozen = bool(getattr(sys, "frozen", False))
     if os.name == "nt" and os.getenv("VCAMP_DESKTOP_PORTABLE", "") != "1":
         appdata = os.getenv("APPDATA")
-        if appdata and os.getenv("VCAMP_USE_LOCAL_DEV_DB", "1") != "1":
-            return Path(appdata) / "VCamp" / "data"
-    return BASE_DIR
+        if appdata and (is_frozen or os.getenv("VCAMP_USE_LOCAL_DEV_DB", "1") != "1"):
+            return Path(appdata) / "VDart Companion" / "data"
+    return Path.home() / ".vcamp_data" if is_frozen else BASE_DIR
 
 
 DATA_DIR = _resolve_data_dir()
@@ -74,9 +78,9 @@ def _resolve_cors_origins(env: str) -> list[str]:
         o.strip().rstrip("/")
         for o in os.getenv(
             "VCAMP_CORS_ORIGINS",
-            "http://localhost:1420,http://127.0.0.1:1420,http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,tauri://localhost,http://tauri.localhost,https://tauri.localhost"
+            "http://localhost:1420,http://127.0.0.1:1420,http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,app://vcamp,tauri://localhost,http://tauri.localhost,https://tauri.localhost"
             if env != "production"
-            else "tauri://localhost,https://tauri.localhost",
+            else "app://vcamp,tauri://localhost,https://tauri.localhost",
         ).split(",")
         if o.strip()
     ]
@@ -93,6 +97,11 @@ class Settings(BaseModel):
 
     # Environment & Deployment Mode
     ENVIRONMENT: str = os.getenv("VCAMP_ENV", "development").strip().lower()
+    DESKTOP_MODE: bool = (
+        os.getenv("VCAMP_DESKTOP_MODE", "0") == "1"
+        or os.getenv("VCAMP_ENV", "").strip().lower() == "desktop"
+        or bool(getattr(sys, "frozen", False))
+    )
     DEBUG: bool = os.getenv("VCAMP_DEBUG", "0") == "1"
 
     # Paths
@@ -137,7 +146,7 @@ class Settings(BaseModel):
 
 
 settings = Settings()
-if settings.ENVIRONMENT == "production":
+if settings.ENVIRONMENT == "production" and not settings.DESKTOP_MODE:
     if settings.DATABASE_URL.startswith("sqlite"):
         raise RuntimeError(
             "PostgreSQL DATABASE_URL is required when VCAMP_ENV=production. SQLite is not allowed in production."

@@ -21,6 +21,7 @@ import {
   set_autostart_enabled,
   set_native_animation_paused,
 } from '../services/tauriHelpers';
+import { isDesktopApp } from '../services/desktopBridge';
 
 interface MinimalSettingsModalProps {
   onClose: () => void;
@@ -58,14 +59,12 @@ export const MinimalSettingsModal: React.FC<MinimalSettingsModalProps> = ({
     onClose();
   };
 
-  const isTauri =
-    typeof window !== 'undefined' &&
-    Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+  const isNativeDesktop = isDesktopApp();
 
   return (
     <div
       className={`fixed inset-0 z-50 flex items-center justify-center p-2 ${
-        isTauri ? 'bg-transparent' : 'bg-slate-900/25 backdrop-blur-sm p-3'
+        isNativeDesktop ? 'bg-transparent' : 'bg-slate-900/25 backdrop-blur-sm p-3'
       }`}
     >
       <div

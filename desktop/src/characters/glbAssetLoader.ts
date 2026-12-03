@@ -25,6 +25,112 @@ const sharedLoader = new GLTFLoader();
 const gltfPromiseCache = new Map<string, Promise<GLTF>>();
 const bundlePromiseCache = new Map<string, Promise<LoadedCharacterBundle>>();
 
+function extractBonesFromGltfJson(json: Record<string, any>): Set<string> {
+  const bones = new Set<string>();
+  const nodes: any[] = Array.isArray(json.nodes) ? json.nodes : [];
+  if (Array.isArray(json.skins)) {
+    for (const skin of json.skins) {
+      if (Array.isArray(skin?.joints)) {
+        for (const jIdx of skin.joints) {
+          const name = nodes[jIdx]?.name;
+          if (typeof name === 'string' && name) bones.add(name);
+        }
+      }
+    }
+  }
+  if (bones.size === 0 && Array.isArray(json.animations)) {
+    for (const anim of json.animations) {
+      for (const ch of anim?.channels || []) {
+        const nIdx = ch?.target?.node;
+        const name = typeof nIdx === 'number' ? nodes[nIdx]?.name : undefined;
+        if (typeof name === 'string' && name) bones.add(name);
+      }
+    }
+  }
+  return bones;
+}
+
+function stripMeshAndImagesFromGlb(buffer: ArrayBuffer): {
+  buffer: ArrayBuffer;
+  jsonBones: Set<string>;
+} {
+  try {
+    if (buffer.byteLength < 20) return { buffer, jsonBones: new Set() };
+    const view = new DataView(buffer);
+    if (view.getUint32(0, true) !== 0x46546c67 || view.getUint32(4, true) !== 2) {
+      return { buffer, jsonBones: new Set() };
+    }
+    const jsonLen = view.getUint32(12, true);
+    const jsonType = view.getUint32(16, true);
+    if (jsonType !== 0x4e4f534a || 20 + jsonLen > buffer.byteLength) {
+      return { buffer, jsonBones: new Set() };
+    }
+
+    const jsonText = new TextDecoder().decode(new Uint8Array(buffer, 20, jsonLen));
+    const json = JSON.parse(jsonText);
+    const jsonBones = extractBonesFromGltfJson(json);
+
+    // Secondary animation GLBs only need nodes + animation keyframe channels;
+    // stripping meshes/skins/images avoids decoding 150+ textures and 4M+ duplicate vertices.
+    delete json.images;
+    delete json.textures;
+    delete json.materials;
+    delete json.meshes;
+    delete json.skins;
+    if (Array.isArray(json.nodes)) {
+      for (const node of json.nodes) {
+        if (node && typeof node === 'object') {
+          delete node.mesh;
+          delete node.skin;
+          delete node.weights;
+        }
+      }
+    }
+
+    const rawBytes = new TextEncoder().encode(JSON.stringify(json));
+    const paddedLen = (rawBytes.byteLength + 3) & ~3;
+    const tailOffset = 20 + jsonLen;
+    const tailLen = buffer.byteLength - tailOffset;
+    const out = new Uint8Array(20 + paddedLen + tailLen);
+    const outView = new DataView(out.buffer);
+    outView.setUint32(0, 0x46546c67, true);
+    outView.setUint32(4, 2, true);
+    outView.setUint32(8, out.byteLength, true);
+    outView.setUint32(12, paddedLen, true);
+    outView.setUint32(16, 0x4e4f534a, true);
+    out.set(rawBytes, 20);
+    for (let i = rawBytes.byteLength; i < paddedLen; i++) {
+      out[20 + i] = 0x20;
+    }
+    if (tailLen > 0) {
+      out.set(new Uint8Array(buffer, tailOffset), 20 + paddedLen);
+    }
+    return { buffer: out.buffer, jsonBones };
+  } catch {
+    return { buffer, jsonBones: new Set() };
+  }
+}
+
+async function loadAnimationOnlyGltf(url: string): Promise<{
+  animations: THREE.AnimationClip[];
+  sourceBones: Set<string>;
+}> {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status} fetching ${url}`);
+  }
+  const buf = await response.arrayBuffer();
+  const { buffer: lightBuf, jsonBones } = stripMeshAndImagesFromGlb(buf);
+  const gltf = await new Promise<GLTF>((resolve, reject) => {
+    sharedLoader.parse(lightBuf, '', resolve, (err) => {
+      reject(err instanceof Error ? err : new Error(`Failed to parse animation GLB: ${url}`));
+    });
+  });
+  const sourceBones = jsonBones.size > 0 ? jsonBones : extractSkeletonBoneNames(gltf.scene);
+  const animations = (gltf.animations || []).map((c) => c.clone());
+  return { animations, sourceBones };
+}
+
 function loadGltfCached(url: string): Promise<GLTF> {
   const existing = gltfPromiseCache.get(url);
   if (existing) return existing;
@@ -156,12 +262,12 @@ export async function loadCharacterBundle(
     const baseBones = extractSkeletonBoneNames(baseScene);
     const { meshNodeNames: baseMorphMeshes, morphTargetCount } = extractMorphTargetInfo(baseScene);
 
-    // Enable shadows and preserve original materials/textures cleanly
+    // Enable floor castShadow while skipping expensive self-shadowing (PCFSoft) on high-poly morphed skins
     baseScene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh) {
         mesh.castShadow = true;
-        mesh.receiveShadow = true;
+        mesh.receiveShadow = false;
         mesh.frustumCulled = false;
       }
     });
@@ -198,15 +304,16 @@ export async function loadCharacterBundle(
       }
     }
 
-    // Mode 2: Load separate animation GLB files (supporting single or multi-clip bundles) and verify skeleton compatibility
+    // Mode 2: Load separate animation GLB files in controlled batches (stripping duplicate textures)
     const sources = character.animationSources || [];
-    await Promise.all(
-      sources.map(async (src) => {
-        const fallbackMeta = CANONICAL_STATE_META_MAP[src.stateHint];
-        try {
-          const animGltf = await loadGltfCached(src.filePath);
-          const embeddedClips = animGltf.animations || [];
-          const sourceBones = extractSkeletonBoneNames(animGltf.scene);
+    const BATCH_SIZE = 3;
+    for (let idx = 0; idx < sources.length; idx += BATCH_SIZE) {
+      const batch = sources.slice(idx, idx + BATCH_SIZE);
+      await Promise.all(
+        batch.map(async (src) => {
+          const fallbackMeta = CANONICAL_STATE_META_MAP[src.stateHint];
+          try {
+            const { animations: embeddedClips, sourceBones } = await loadAnimationOnlyGltf(src.filePath);
 
           if (embeddedClips.length === 0) {
             if (!descriptorByState.has(src.stateHint)) {
@@ -288,6 +395,7 @@ export async function loadCharacterBundle(
         }
       })
     );
+    }
 
     // Ensure all 13 canonical actions are represented in the returned descriptors list
     const descriptors: AnimationClipDescriptor[] = CANONICAL_ANIMATION_STATES.map((meta) => {
@@ -347,12 +455,15 @@ export function enhanceCharacterPbrMaterials(root: THREE.Object3D): void {
     if (!mesh.isMesh) return;
 
     mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    mesh.receiveShadow = false;
     mesh.frustumCulled = false;
 
     const applyCalibration = (mat: THREE.Material): THREE.Material => {
-      const std = mat as THREE.MeshStandardMaterial;
-      if (!std || !std.isMeshStandardMaterial) return mat;
+      if (!(mat as THREE.MeshStandardMaterial)?.isMeshStandardMaterial) {
+        return mat.clone();
+      }
+      // Clone material per mounted instance so unmount disposal never corrupts cached baseScene materials
+      const std = mat.clone() as THREE.MeshStandardMaterial;
 
       const matName = (std.name || '').toLowerCase();
       calibrateTexture(std.map, true);
@@ -361,25 +472,11 @@ export function enhanceCharacterPbrMaterials(root: THREE.Object3D): void {
       calibrateTexture(std.aoMap, false);
 
       if (matName === 'skin') {
-        const phys = new THREE.MeshPhysicalMaterial({
-          name: std.name,
-          color: std.color.clone(),
-          map: std.map,
-          roughnessMap: std.roughnessMap,
-          normalMap: std.normalMap,
-          normalScale: new THREE.Vector2(0.85, 0.85),
-          aoMap: std.aoMap,
-          metalness: 0.0,
-          roughness: 0.64,
-          envMapIntensity: 0.52,
-          sheen: 0.28,
-          sheenRoughness: 0.72,
-          sheenColor: new THREE.Color('#f4c4ae'),
-          clearcoat: 0.03,
-          clearcoatRoughness: 0.65,
-        });
-        std.dispose();
-        return phys;
+        std.metalness = 0.0;
+        std.roughness = 0.62;
+        std.normalScale = new THREE.Vector2(0.85, 0.85);
+        std.envMapIntensity = 0.54;
+        return std;
       }
 
       if (matName.includes('skin details')) {
@@ -391,18 +488,10 @@ export function enhanceCharacterPbrMaterials(root: THREE.Object3D): void {
       }
 
       if (matName === 'eyes') {
-        const eyeMat = new THREE.MeshPhysicalMaterial({
-          name: std.name,
-          color: std.color.clone(),
-          map: std.map,
-          roughness: 0.08,
-          metalness: 0.0,
-          envMapIntensity: 1.35,
-          clearcoat: 0.9,
-          clearcoatRoughness: 0.05,
-        });
-        std.dispose();
-        return eyeMat;
+        std.roughness = 0.08;
+        std.metalness = 0.05;
+        std.envMapIntensity = 1.25;
+        return std;
       }
 
       if (matName === 'eyebrows' || matName === 'eyelashes') {
@@ -416,40 +505,20 @@ export function enhanceCharacterPbrMaterials(root: THREE.Object3D): void {
       }
 
       if (matName === 'hair') {
-        const hairMat = new THREE.MeshPhysicalMaterial({
-          name: std.name,
-          color: std.color.clone(),
-          map: std.map,
-          normalMap: std.normalMap,
-          roughness: 0.58,
-          metalness: 0.04,
-          envMapIntensity: 0.52,
-          sheen: 0.22,
-          sheenRoughness: 0.55,
-          sheenColor: new THREE.Color('#dbeafe'),
-          alphaTest: std.alphaTest > 0 ? std.alphaTest : 0.48,
-          side: THREE.DoubleSide,
-        });
-        std.dispose();
-        return hairMat;
+        std.roughness = 0.58;
+        std.metalness = 0.04;
+        std.envMapIntensity = 0.52;
+        std.alphaTest = std.alphaTest > 0 ? std.alphaTest : 0.48;
+        std.side = THREE.DoubleSide;
+        return std;
       }
 
       if (matName === 'outfit') {
-        const suitMat = new THREE.MeshPhysicalMaterial({
-          name: std.name,
-          color: std.color.clone(),
-          map: std.map,
-          normalMap: std.normalMap,
-          normalScale: new THREE.Vector2(1.18, 1.18),
-          roughness: 0.78,
-          metalness: 0.02,
-          envMapIntensity: 0.45,
-          sheen: 0.24,
-          sheenRoughness: 0.85,
-          sheenColor: new THREE.Color('#e2e8f0'),
-        });
-        std.dispose();
-        return suitMat;
+        std.roughness = 0.78;
+        std.metalness = 0.02;
+        std.normalScale = new THREE.Vector2(1.15, 1.15);
+        std.envMapIntensity = 0.48;
+        return std;
       }
 
       if (matName === 'shoes') {

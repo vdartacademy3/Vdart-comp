@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useAuthStore } from '../stores/authStore';
 import { apiClient } from '../services/apiClient';
+import { isDesktopApp } from '../services/desktopBridge';
+import { exit_vcamp_app, hide_companion_window } from '../services/tauriHelpers';
 import {
   ArrowRight,
   Building,
@@ -21,9 +23,7 @@ interface AuthModalProps {
 
 export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess }) => {
   const { login, register, startLocalSession, isLoading, error, clearError } = useAuthStore();
-  const isTauri =
-    typeof window !== 'undefined' &&
-    Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+  const isNativeDesktop = isDesktopApp();
   const [mode, setMode] = useState<'local' | 'enterprise'>('local');
   const [isRegister, setIsRegister] = useState(false);
 
@@ -74,14 +74,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess }) => {
   return (
     <div
       className={`fixed inset-0 z-50 flex items-center justify-center p-2 ${
-        isTauri ? 'bg-transparent' : 'bg-slate-900/25 backdrop-blur-sm p-4'
+        isNativeDesktop ? 'bg-transparent' : 'bg-slate-900/25 backdrop-blur-sm p-4'
       }`}
     >
       <div
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-[460px] max-h-[calc(100vh-16px)] overflow-y-auto bg-white border border-vcamp-border rounded-2xl p-5 shadow-corporate text-vcamp-text space-y-4"
       >
-        {/* Corporate Header (draggable in Tauri desktop mode) */}
+        {/* Corporate Header (draggable in desktop mode) */}
         <div
           data-tauri-drag-region
           className="flex items-center justify-between gap-3 cursor-move select-none"
@@ -101,16 +101,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess }) => {
             </div>
           </div>
 
-          {isTauri && (
+          {isNativeDesktop && (
             <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                onClick={async () => {
-                  try {
-                    const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-                    await getCurrentWebviewWindow().hide();
-                  } catch {}
-                }}
+                onClick={() => void hide_companion_window()}
                 className="p-1.5 rounded-lg text-vcamp-muted hover:text-vcamp-text hover:bg-slate-100 transition-colors"
                 title="Minimize to Tray"
               >
@@ -118,12 +113,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess }) => {
               </button>
               <button
                 type="button"
-                onClick={async () => {
-                  try {
-                    const { invoke } = await import('@tauri-apps/api/core');
-                    await invoke('exit_vcamp');
-                  } catch {}
-                }}
+                onClick={() => void exit_vcamp_app()}
                 className="p-1.5 rounded-lg text-vcamp-muted hover:text-vcamp-error hover:bg-red-50 transition-colors"
                 title="Exit VCamp"
               >

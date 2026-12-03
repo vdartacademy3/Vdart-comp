@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useCallback } from 'react';
 import { CompanionScene } from '../companion/CompanionScene';
 import { ChatWindow } from '../chat/ChatWindow';
 import { QuestionBubble } from '../companion/QuestionBubble';
@@ -8,7 +8,10 @@ import { MinimalSettingsModal } from './MinimalSettingsModal';
 import { CompanionActionPanel } from './CompanionActionPanel';
 import { CompanionSettingsPanel } from './CompanionSettingsPanel';
 import { CompanionCloseModal } from './CompanionCloseModal';
-import { DashboardModal } from '../dashboard/DashboardModal';
+
+const DashboardModal = lazy(() =>
+  import('../dashboard/DashboardModal').then((m) => ({ default: m.DashboardModal }))
+);
 import { useCompanionStore } from '../stores/companionStore';
 import { useDesktopStore } from '../stores/desktopStore';
 import { useAuthStore } from '../stores/authStore';
@@ -23,9 +26,11 @@ import { attendanceService } from '../services/attendanceService';
 import {
   exit_vcamp_app,
   hide_companion_window,
+  minimize_companion_window,
   set_always_on_top,
   set_native_animation_paused,
 } from '../services/tauriHelpers';
+import { isDesktopApp, listenDesktopEvent } from '../services/desktopBridge';
 import {
   MessageSquare,
   Minimize2,
@@ -107,9 +112,7 @@ export const CompanionOverlay: React.FC = () => {
     }
   );
 
-  const isTauri =
-    typeof window !== 'undefined' &&
-    Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+  const isNativeDesktop = isDesktopApp();
 
   const cleanupResources = useCallback(() => {
     try {
@@ -166,41 +169,35 @@ export const CompanionOverlay: React.FC = () => {
     window.addEventListener('click', handleOutsideClick);
     window.addEventListener('vcamp:open-dashboard', handleOpenDashboardEvent);
 
-    const tauriUnlistens: (() => void)[] = [];
-    if (isTauri) {
-      import('@tauri-apps/api/event')
-        .then(async ({ listen }) => {
-          tauriUnlistens.push(
-            await listen<{ visible: boolean }>('vcamp:companion-visibility', (evt) => {
-              setCompanionVisible(Boolean(evt.payload?.visible));
-            })
-          );
-          tauriUnlistens.push(
-            await listen('vcamp:pause-animation', () => {
-              setAnimationPaused(true);
-            })
-          );
-          tauriUnlistens.push(
-            await listen('vcamp:resume-animation', () => {
-              setAnimationPaused(false);
-            })
-          );
-          tauriUnlistens.push(
-            await listen('vcamp:open-settings', () => {
-              setCompanionVisible(true);
-              setIsCompanionSettingsOpen(true);
-            })
-          );
-          tauriUnlistens.push(
-            await listen<{ enabled: boolean }>('vcamp:autostart-changed', (evt) => {
-              updateSettings({ startWithWindows: Boolean(evt.payload?.enabled) });
-            })
-          );
-          tauriUnlistens.push(
-            await listen('vcamp:cleanup-before-exit', () => {
-              cleanupResources();
-            })
-          );
+    const desktopUnlistens: (() => void)[] = [];
+    if (isNativeDesktop) {
+      Promise.all([
+        listenDesktopEvent<{ visible: boolean }>('vcamp:companion-visibility', (payload) => {
+          setCompanionVisible(Boolean(payload?.visible));
+        }),
+        listenDesktopEvent('vcamp:pause-animation', () => {
+          setAnimationPaused(true);
+        }),
+        listenDesktopEvent('vcamp:resume-animation', () => {
+          setAnimationPaused(false);
+        }),
+        listenDesktopEvent('vcamp:open-settings', () => {
+          setCompanionVisible(true);
+          setIsCompanionSettingsOpen(true);
+        }),
+        listenDesktopEvent('vcamp:open-dashboard', () => {
+          setCompanionVisible(true);
+          setIsDashboardOpen(true);
+        }),
+        listenDesktopEvent<{ enabled: boolean }>('vcamp:autostart-changed', (payload) => {
+          updateSettings({ startWithWindows: Boolean(payload?.enabled) });
+        }),
+        listenDesktopEvent('vcamp:cleanup-before-exit', () => {
+          cleanupResources();
+        }),
+      ])
+        .then((fns) => {
+          desktopUnlistens.push(...fns);
         })
         .catch(() => {});
     }
@@ -211,9 +208,9 @@ export const CompanionOverlay: React.FC = () => {
       unsubQuestion();
       window.removeEventListener('click', handleOutsideClick);
       window.removeEventListener('vcamp:open-dashboard', handleOpenDashboardEvent);
-      tauriUnlistens.forEach((fn) => fn());
+      desktopUnlistens.forEach((fn) => fn());
     };
-  }, [isTauri, cleanupResources]);
+  }, [isNativeDesktop, cleanupResources]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -398,13 +395,24 @@ export const CompanionOverlay: React.FC = () => {
           <Maximize2 className="w-3 h-3" />
         </button>
 
+        {isNativeDesktop && (
+          <button
+            type="button"
+            onClick={() => void minimize_companion_window()}
+            className="p-1 text-vcamp-muted hover:text-vcamp-text transition-colors rounded"
+            title="Minimize Window"
+          >
+            <Minimize2 className="w-3 h-3" />
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => void handleHideCompanion()}
           className="p-1 text-vcamp-muted hover:text-vcamp-text transition-colors rounded"
-          title="Minimize to Tray"
+          title="Hide to System Tray"
         >
-          <Minimize2 className="w-3 h-3" />
+          <Clock className="w-3 h-3" />
         </button>
 
         <button
@@ -539,7 +547,7 @@ export const CompanionOverlay: React.FC = () => {
   return (
     <div
       className={`w-full h-full relative flex flex-col justify-end select-none ${
-        !isTauri && !isCompanionVisible ? 'hidden' : ''
+        !isNativeDesktop && !isCompanionVisible ? 'hidden' : ''
       }`}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
@@ -567,9 +575,13 @@ export const CompanionOverlay: React.FC = () => {
         />
       )}
 
-      <DashboardModal />
+      {isDashboardOpen && (
+        <Suspense fallback={null}>
+          <DashboardModal />
+        </Suspense>
+      )}
 
-      {isTauri ? (
+      {isNativeDesktop ? (
         <div className="w-full h-full flex flex-col justify-end">
           {renderHeader()}
           <div className="flex items-end gap-3 w-full">

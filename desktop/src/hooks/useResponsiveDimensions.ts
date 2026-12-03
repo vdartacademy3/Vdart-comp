@@ -1,5 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useCallback } from 'react';
 import { useCompanionStore, RobotSize } from '../stores/companionStore';
+import { invokeDesktopCommand, isDesktopApp } from '../services/desktopBridge';
 
 export interface ResponsiveLayoutOptions {
   isAuthOpen?: boolean;
@@ -192,17 +193,13 @@ export function useResponsiveDimensions(
     });
     setDimensions(newDims);
 
-    // If running in Tauri, notify the native window to update its size and position smoothly
-    if (typeof window !== 'undefined' && (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
-      import('@tauri-apps/api/core')
-        .then(({ invoke }) => {
-          invoke('update_window_layout', {
-            width: newDims.windowWidth,
-            height: newDims.windowHeight,
-            center: newDims.shouldCenter,
-          }).catch(() => {});
-        })
-        .catch(() => {});
+    // Notify the native Electron/Tauri window to update its size and position smoothly
+    if (isDesktopApp()) {
+      void invokeDesktopCommand('update_window_layout', {
+        width: newDims.windowWidth,
+        height: newDims.windowHeight,
+        center: newDims.shouldCenter,
+      }).catch(() => {});
     }
   }, [
     isChatOpen,

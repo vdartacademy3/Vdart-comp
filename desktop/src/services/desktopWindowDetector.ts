@@ -5,6 +5,7 @@
  * Pauses automatically when companion is hidden, paused, or detection is disabled.
  */
 import type { DesktopWindowInfo } from '../stores/desktopStore';
+import { invokeDesktopCommand, isDesktopApp } from './desktopBridge';
 
 export type WindowChangeEventType = 'opened' | 'closed' | 'moved' | 'updated';
 
@@ -16,15 +17,10 @@ export interface WindowChangeEvent {
 
 type WindowFetcher = () => Promise<DesktopWindowInfo[]>;
 
-const isTauriEnv = (): boolean =>
-  typeof window !== 'undefined' &&
-  Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
-
 async function defaultNativeFetcher(): Promise<DesktopWindowInfo[]> {
-  if (!isTauriEnv()) return [];
+  if (!isDesktopApp()) return [];
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
-    const result = await invoke<DesktopWindowInfo[]>('get_desktop_windows');
+    const result = await invokeDesktopCommand<DesktopWindowInfo[]>('get_desktop_windows', undefined, []);
     return Array.isArray(result) ? result : [];
   } catch {
     return [];
@@ -47,7 +43,7 @@ export class DesktopWindowDetector {
   }
 
   public isSupported(): boolean {
-    return isTauriEnv() || this.fetcher !== defaultNativeFetcher;
+    return isDesktopApp() || this.fetcher !== defaultNativeFetcher;
   }
 
   public getWindows(): DesktopWindowInfo[] {

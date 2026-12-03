@@ -1,3 +1,0 @@
-﻿b57575ddf644c5a0038bcbe05c48a9ff9a722bcd66875855325764769c5609a5  VDart-Companion-Setup.exe
-df303f860a1a74f7a59c2aa097b3da55e5428d7b873e2568df8c547f7ad9900d  VDart-Companion-Setup.msi
-c57bd1cdbf614a22a61fb5b8b652c365cfbeb0ec4d28a1d858a96dd582209f2a  VDart-Companion.exe

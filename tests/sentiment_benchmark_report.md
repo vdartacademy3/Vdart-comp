@@ -6,7 +6,7 @@
 - **Overall Accuracy**: **89.13%** (41 / 46 correct)
 - **Macro F1-Score**: **91.37%**
 - **Weighted F1-Score**: **89.90%**
-- **Evaluation Timestamp**: `2026-11-23T12:40:37.179709`
+- **Evaluation Timestamp**: `2026-12-03T10:32:05.815010`
 
 ## 2. Dialect & Language Accuracy Breakdown
 | Linguistic Domain | Correct / Total | Accuracy (%) | Note |

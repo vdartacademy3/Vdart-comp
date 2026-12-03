@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { apiClient } from '../services/apiClient';
 import { useAuthStore } from '../stores/authStore';
 import {
@@ -391,21 +391,23 @@ export const QuestionManagementModule: React.FC = () => {
     }
   };
 
-  const filteredReferences = references.filter((r) => {
-    const matchesCat = selectedCategoryId === 'all' || r.category_id === selectedCategoryId;
-    const matchesStatus =
-      statusFilter === 'all' ||
-      (statusFilter === 'active' && r.is_active) ||
-      (statusFilter === 'inactive' && !r.is_active);
+  const filteredReferences = useMemo(() => {
     const term = search.trim().toLowerCase();
-    const matchesSearch =
-      !term ||
-      r.question_text.toLowerCase().includes(term) ||
-      (r.intent || '').toLowerCase().includes(term) ||
-      (r.keywords || '').toLowerCase().includes(term) ||
-      (r.category_name || '').toLowerCase().includes(term);
-    return matchesCat && matchesStatus && matchesSearch;
-  });
+    return references.filter((r) => {
+      const matchesCat = selectedCategoryId === 'all' || r.category_id === selectedCategoryId;
+      const matchesStatus =
+        statusFilter === 'all' ||
+        (statusFilter === 'active' && r.is_active) ||
+        (statusFilter === 'inactive' && !r.is_active);
+      const matchesSearch =
+        !term ||
+        r.question_text.toLowerCase().includes(term) ||
+        (r.intent || '').toLowerCase().includes(term) ||
+        (r.keywords || '').toLowerCase().includes(term) ||
+        (r.category_name || '').toLowerCase().includes(term);
+      return matchesCat && matchesStatus && matchesSearch;
+    });
+  }, [references, selectedCategoryId, statusFilter, search]);
 
   return (
     <div className="space-y-6">

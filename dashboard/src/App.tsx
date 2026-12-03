@@ -1,12 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { useAuthStore } from './stores/authStore';
 import { LoginModal } from './components/LoginModal';
-import { EmployeeManagementModule } from './components/EmployeeManagementModule';
-import { SentimentAnalyticsModule } from './components/SentimentAnalyticsModule';
-import { QuestionManagementModule } from './components/QuestionManagementModule';
-import { RemindersManagementModule } from './components/RemindersManagementModule';
-import { EmployeePortalModule } from './components/EmployeePortalModule';
-import { HRAttendanceModule } from './components/HRAttendanceModule';
 import {
   Users,
   HeartHandshake,
@@ -17,6 +11,32 @@ import {
   Sparkles,
   User,
 } from 'lucide-react';
+
+const EmployeeManagementModule = lazy(() =>
+  import('./components/EmployeeManagementModule').then((m) => ({ default: m.EmployeeManagementModule }))
+);
+const HRAttendanceModule = lazy(() =>
+  import('./components/HRAttendanceModule').then((m) => ({ default: m.HRAttendanceModule }))
+);
+const QuestionManagementModule = lazy(() =>
+  import('./components/QuestionManagementModule').then((m) => ({ default: m.QuestionManagementModule }))
+);
+const SentimentAnalyticsModule = lazy(() =>
+  import('./components/SentimentAnalyticsModule').then((m) => ({ default: m.SentimentAnalyticsModule }))
+);
+const RemindersManagementModule = lazy(() =>
+  import('./components/RemindersManagementModule').then((m) => ({ default: m.RemindersManagementModule }))
+);
+const EmployeePortalModule = lazy(() =>
+  import('./components/EmployeePortalModule').then((m) => ({ default: m.EmployeePortalModule }))
+);
+
+const ModuleFallback: React.FC = () => (
+  <div className="py-16 flex flex-col items-center justify-center gap-3 text-xs text-vcamp-muted">
+    <div className="w-7 h-7 rounded-full border-2 border-vcamp-primary border-t-transparent animate-spin" />
+    <span>Loading module...</span>
+  </div>
+);
 
 export const App: React.FC = () => {
   const { isAuthenticated, employee, logout, checkAuth } = useAuthStore();
@@ -38,26 +58,30 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('vcamp:dashboard-unauthorized', handleUnauthorized);
   }, []);
 
-  const navItems = isAdmin
-    ? [
-        { id: 'employees', label: 'Employee Directory', icon: Users },
-        { id: 'attendance', label: 'HR Attendance & Devices', icon: Clock },
-        { id: 'questions', label: 'AI Question Management', icon: HelpCircle },
-        { id: 'sentiment', label: 'Sentiment Analytics', icon: HeartHandshake },
-        { id: 'reminders', label: 'Reminders & Alerts', icon: Bell },
-      ]
-    : [
-        { id: 'companion', label: 'My Companion', icon: Sparkles },
-        { id: 'avatar', label: 'Avatar', icon: Users },
-        { id: 'account', label: 'Account', icon: User },
-      ];
+  const navItems = useMemo(
+    () =>
+      isAdmin
+        ? [
+            { id: 'employees', label: 'Employee Directory', icon: Users },
+            { id: 'attendance', label: 'HR Attendance & Devices', icon: Clock },
+            { id: 'questions', label: 'AI Question Management', icon: HelpCircle },
+            { id: 'sentiment', label: 'Sentiment Analytics', icon: HeartHandshake },
+            { id: 'reminders', label: 'Reminders & Alerts', icon: Bell },
+          ]
+        : [
+            { id: 'companion', label: 'My Companion', icon: Sparkles },
+            { id: 'avatar', label: 'Avatar', icon: Users },
+            { id: 'account', label: 'Account', icon: User },
+          ],
+    [isAdmin]
+  );
 
   useEffect(() => {
     const validIds = new Set(navItems.map((i) => i.id));
     if (!validIds.has(activeTab) && navItems.length > 0) {
       setActiveTab(navItems[0].id);
     }
-  }, [isAdmin, activeTab]);
+  }, [navItems, activeTab]);
 
   return (
     <div className="min-h-screen bg-white text-vcamp-text flex flex-col font-sans">
@@ -163,24 +187,26 @@ export const App: React.FC = () => {
 
         {/* Strict Role-Gated Content Viewport */}
         <main className="col-span-12 lg:col-span-9 bg-slate-50 border border-vcamp-border rounded-2xl p-6 min-w-0">
-          {isAdmin ? (
-            <>
-              {activeTab === 'employees' && <EmployeeManagementModule />}
-              {activeTab === 'attendance' && <HRAttendanceModule />}
-              {activeTab === 'questions' && <QuestionManagementModule />}
-              {activeTab === 'sentiment' && <SentimentAnalyticsModule />}
-              {activeTab === 'reminders' && <RemindersManagementModule />}
-            </>
-          ) : (
-            <EmployeePortalModule
-              activeSection={
-                (['companion', 'avatar', 'account'].includes(activeTab)
-                  ? activeTab
-                  : 'companion') as 'companion' | 'avatar' | 'account'
-              }
-              onNavigate={(sec) => setActiveTab(sec)}
-            />
-          )}
+          <Suspense fallback={<ModuleFallback />}>
+            {isAdmin ? (
+              <>
+                {activeTab === 'employees' && <EmployeeManagementModule />}
+                {activeTab === 'attendance' && <HRAttendanceModule />}
+                {activeTab === 'questions' && <QuestionManagementModule />}
+                {activeTab === 'sentiment' && <SentimentAnalyticsModule />}
+                {activeTab === 'reminders' && <RemindersManagementModule />}
+              </>
+            ) : (
+              <EmployeePortalModule
+                activeSection={
+                  (['companion', 'avatar', 'account'].includes(activeTab)
+                    ? activeTab
+                    : 'companion') as 'companion' | 'avatar' | 'account'
+                }
+                onNavigate={(sec) => setActiveTab(sec)}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
     </div>

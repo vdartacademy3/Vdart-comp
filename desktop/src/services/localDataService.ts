@@ -1,8 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
-
-const isTauriEnv = (): boolean =>
-  typeof window !== 'undefined' &&
-  Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+import { get_autostart_enabled, set_autostart_enabled } from './tauriHelpers';
+import { invokeDesktopCommand, isDesktopApp } from './desktopBridge';
 
 const STORAGE_PREFIX = 'vcamp_store_';
 
@@ -12,14 +9,13 @@ function sanitizeKey(key: string): string {
 
 export const localDataService = {
   isDesktopRuntime(): boolean {
-    return isTauriEnv();
+    return isDesktopApp();
   },
 
   async getAppDataDir(): Promise<string> {
-    if (isTauriEnv()) {
-      try {
-        return await invoke<string>('get_app_data_dir');
-      } catch {}
+    if (isDesktopApp()) {
+      const dir = await invokeDesktopCommand<string>('get_app_data_dir', undefined, '');
+      if (dir) return dir;
     }
     return 'Browser LocalStorage';
   },
@@ -30,18 +26,18 @@ export const localDataService = {
     try {
       localStorage.setItem(`${STORAGE_PREFIX}${cleanKey}`, json);
     } catch {}
-    if (isTauriEnv()) {
+    if (isDesktopApp()) {
       try {
-        await invoke('save_app_data', { key: cleanKey, payload: json });
+        await invokeDesktopCommand('save_app_data', { key: cleanKey, payload: json });
       } catch {}
     }
   },
 
   async loadItem<T>(key: string, fallback: T): Promise<T> {
     const cleanKey = sanitizeKey(key);
-    if (isTauriEnv()) {
+    if (isDesktopApp()) {
       try {
-        const raw = await invoke<string | null>('load_app_data', { key: cleanKey });
+        const raw = await invokeDesktopCommand<string | null>('load_app_data', { key: cleanKey }, null);
         if (raw) {
           localStorage.setItem(`${STORAGE_PREFIX}${cleanKey}`, raw);
           return JSON.parse(raw) as T;
@@ -60,28 +56,18 @@ export const localDataService = {
     try {
       localStorage.removeItem(`${STORAGE_PREFIX}${cleanKey}`);
     } catch {}
-    if (isTauriEnv()) {
+    if (isDesktopApp()) {
       try {
-        await invoke('delete_app_data', { key: cleanKey });
+        await invokeDesktopCommand('delete_app_data', { key: cleanKey });
       } catch {}
     }
   },
 
   async getAutostartEnabled(): Promise<boolean> {
-    if (!isTauriEnv()) return false;
-    try {
-      return await invoke<boolean>('get_autostart_enabled');
-    } catch {
-      return false;
-    }
+    return get_autostart_enabled();
   },
 
   async setAutostartEnabled(enabled: boolean): Promise<boolean> {
-    if (!isTauriEnv()) return false;
-    try {
-      return await invoke<boolean>('set_autostart_enabled', { enabled });
-    } catch {
-      return false;
-    }
+    return set_autostart_enabled(enabled);
   },
 };

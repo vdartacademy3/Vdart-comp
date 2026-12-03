@@ -9,6 +9,7 @@
  *  - Offline local event queue with automatic retry sync when connectivity returns
  */
 import { apiClient } from './apiClient';
+import { isDesktopApp, listenDesktopEvent } from './desktopBridge';
 import { localDataService } from './localDataService';
 import { get_native_device_identity, get_system_idle_seconds, NativeDeviceIdentity } from './tauriHelpers';
 
@@ -305,12 +306,11 @@ export class DesktopAttendanceService {
     await this.verifyCurrentDevice();
     await this.flushOfflineQueue();
 
-    // Event-driven Win32 power & session listeners
-    if (isTauri() && !this.unlistenPower) {
+    // Event-driven OS power & session listeners (Electron / Tauri)
+    if (isDesktopApp() && !this.unlistenPower) {
       try {
-        const { listen } = await import('@tauri-apps/api/event');
-        this.unlistenPower = await listen<{ kind: string }>('vcamp:os-power-event', (evt) => {
-          void this.handleOsPowerEvent(evt.payload?.kind);
+        this.unlistenPower = await listenDesktopEvent<{ kind: string }>('vcamp:os-power-event', (payload) => {
+          void this.handleOsPowerEvent(payload?.kind);
         });
       } catch {}
     }

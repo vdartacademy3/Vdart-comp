@@ -63,6 +63,7 @@ export const CompanionScene: React.FC<CompanionSceneProps> = ({
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      void desktopMovementService.endDrag();
       if (dragRef.current) {
         const dt = Date.now() - dragRef.current.time;
         const dist = Math.hypot(e.screenX - dragRef.current.startX, e.screenY - dragRef.current.startY);
@@ -92,6 +93,7 @@ export const CompanionScene: React.FC<CompanionSceneProps> = ({
   }, [state, setState]);
 
   const handlePointerLeave = useCallback(() => {
+    void desktopMovementService.endDrag();
     if (state === 'hover') {
       setState('idle');
     }
@@ -138,6 +140,10 @@ export const CompanionScene: React.FC<CompanionSceneProps> = ({
           preserveDrawingBuffer: false,
           toneMapping: THREE.ACESFilmicToneMapping,
           toneMappingExposure: 1.0,
+        }}
+        onCreated={({ gl }) => {
+          // Avoid synchronous pre-uniform validateProgram() stalls/false-positives in ANGLE D3D11 on morphed SkinnedMeshes
+          gl.debug.checkShaderErrors = false;
         }}
         style={{ background: 'transparent' }}
       >

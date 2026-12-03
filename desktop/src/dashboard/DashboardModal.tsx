@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Sparkles,
   Users,
@@ -6,9 +6,17 @@ import {
   LogOut,
   X,
   Minimize2,
+  Maximize2,
+  Minus,
 } from 'lucide-react';
 import { useCompanionStore } from '../stores/companionStore';
 import { useAuthStore } from '../stores/authStore';
+import { isDesktopApp, listenDesktopEvent } from '../services/desktopBridge';
+import {
+  is_window_maximized,
+  minimize_companion_window,
+  toggle_maximize_window,
+} from '../services/tauriHelpers';
 import { MyCompanionTab } from './tabs/MyCompanionTab';
 import { EmployeeAvatarTab } from './tabs/EmployeeAvatarTab';
 import { EmployeeAccountTab } from './tabs/EmployeeAccountTab';
@@ -25,6 +33,20 @@ export const DashboardModal: React.FC = () => {
   } = useCompanionStore();
   const { employee, authMode, logout } = useAuthStore();
 
+  const [isMaximized, setIsMaximized] = useState(false);
+
+  useEffect(() => {
+    if (!isDesktopApp()) return;
+    void is_window_maximized().then(setIsMaximized);
+    let unlisten = () => {};
+    void listenDesktopEvent<{ maximized?: boolean }>('vcamp:window-maximized-changed', (p) => {
+      setIsMaximized(Boolean(p?.maximized));
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten();
+  }, []);
+
   if (!isDashboardOpen) return null;
 
   const validTabs: EmployeeWorkspaceTab[] = ['companion', 'avatar', 'account'];
@@ -38,24 +60,39 @@ export const DashboardModal: React.FC = () => {
     { id: 'account', label: 'Account', icon: User },
   ];
 
-  const isTauri =
-    typeof window !== 'undefined' &&
-    Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+  const isNativeDesktop = isDesktopApp();
 
   const handleLogout = async () => {
+    if (isMaximized) {
+      await toggle_maximize_window();
+    }
     await logout();
+    setIsDashboardOpen(false);
+  };
+
+  const handleExitDashboard = async () => {
+    if (isMaximized) {
+      await toggle_maximize_window();
+    }
     setIsDashboardOpen(false);
   };
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center p-1 sm:p-2 ${
-        isTauri ? 'bg-transparent' : 'bg-slate-900/30 backdrop-blur-sm p-2 sm:p-4'
+      className={`fixed inset-0 z-50 flex items-center justify-center ${
+        isNativeDesktop ? (isMaximized ? 'bg-slate-100 p-0' : 'bg-transparent p-1 sm:p-2') : 'bg-slate-900/30 backdrop-blur-sm p-2 sm:p-4'
       }`}
     >
-      <div className="relative w-full max-w-5xl h-[calc(100vh-16px)] max-h-[760px] bg-white border border-vcamp-border rounded-2xl shadow-corporate flex flex-col overflow-hidden text-vcamp-text font-sans">
+      <div
+        className={`relative w-full bg-white border border-vcamp-border shadow-corporate flex flex-col overflow-hidden text-vcamp-text font-sans ${
+          isMaximized ? 'h-full max-w-none rounded-none' : 'max-w-5xl h-[calc(100vh-16px)] max-h-[760px] rounded-2xl'
+        }`}
+      >
         {/* Top Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 bg-white border-b border-vcamp-border shrink-0">
+        <div
+          data-tauri-drag-region
+          className="flex items-center justify-between px-5 py-3.5 bg-white border-b border-vcamp-border shrink-0"
+        >
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-vcamp-primary flex items-center justify-center font-bold text-white shadow-sm shrink-0">
               {companionNickname.charAt(0).toUpperCase() || 'V'}
@@ -75,19 +112,41 @@ export const DashboardModal: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => setIsDashboardOpen(false)}
+              onClick={() => void handleExitDashboard()}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-vcamp-border bg-white hover:bg-slate-50 text-xs font-medium text-vcamp-text"
               title="Return to Compact Floating Mode"
             >
               <Minimize2 className="w-3.5 h-3.5 text-vcamp-primary" />
               <span className="hidden sm:inline">Compact Mode</span>
             </button>
+            {isNativeDesktop && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void minimize_companion_window()}
+                  data-testid="dashboard-minimize-btn"
+                  className="p-1.5 rounded-lg text-vcamp-muted hover:text-vcamp-text hover:bg-slate-100"
+                  title="Minimize Window"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void toggle_maximize_window().then(setIsMaximized)}
+                  data-testid="dashboard-maximize-btn"
+                  className="p-1.5 rounded-lg text-vcamp-muted hover:text-vcamp-text hover:bg-slate-100"
+                  title={isMaximized ? 'Restore Window Size' : 'Maximize Window'}
+                >
+                  <Maximize2 className="w-4 h-4" />
+                </button>
+              </>
+            )}
             <button
               type="button"
-              onClick={() => setIsDashboardOpen(false)}
+              onClick={() => void handleExitDashboard()}
               className="p-1.5 rounded-lg text-vcamp-muted hover:text-vcamp-text hover:bg-slate-100"
               title="Close"
             >

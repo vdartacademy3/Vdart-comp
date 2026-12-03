@@ -1,5 +1,6 @@
 import { useCompanionStore } from '../stores/companionStore';
 import { companionMovementController } from './companionMovementController';
+import { invokeDesktopCommand, isDesktopApp, listenDesktopEvent } from './desktopBridge';
 
 export interface DesktopBounds {
   x: number;
@@ -68,13 +69,12 @@ class DesktopMovementService {
   private speedSetting: MovementSpeed = 'normal';
   private customSpeedPx = 150;
   private boundaryMode: BoundaryMode = 'current_monitor';
-  private isTauri = typeof window !== 'undefined' && Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
   private listeners: ((mode: MovementMode, pos: { x: number; y: number }, dir: number) => void)[] = [];
   private unlistenList: (() => void)[] = [];
 
   constructor() {
     this.loadSavedSettings();
-    this.setupTauriEventListeners();
+    this.setupDesktopEventListeners();
   }
 
   private loadSavedSettings() {
@@ -104,44 +104,42 @@ class DesktopMovementService {
     }
   }
 
-  private async setupTauriEventListeners() {
-    if (!this.isTauri) return;
+  private async setupDesktopEventListeners() {
+    if (!isDesktopApp()) return;
 
     try {
-      const { listen } = await import('@tauri-apps/api/event');
-
-      const u1 = await listen<{
+      const u1 = await listenDesktopEvent<{
         mode: string;
         x: number;
         y: number;
         direction?: number;
         progress?: number;
         is_jumping?: boolean;
-      }>('vcamp:movement-step', (event) => {
-        this.currentX = Math.round(event.payload.x);
-        this.currentY = Math.round(event.payload.y);
-        if (typeof event.payload.direction === 'number') {
-          this.directionX = event.payload.direction;
+      }>('vcamp:movement-step', (payload) => {
+        this.currentX = Math.round(payload.x);
+        this.currentY = Math.round(payload.y);
+        if (typeof payload.direction === 'number') {
+          this.directionX = payload.direction;
           useCompanionStore.getState().setMovementDirection(this.directionX);
         }
-        if (typeof event.payload.is_jumping === 'boolean') {
+        if (typeof payload.is_jumping === 'boolean') {
           useCompanionStore.getState().setJumpState({
-            isJumping: event.payload.is_jumping,
-            progress: event.payload.progress ?? 0,
+            isJumping: payload.is_jumping,
+            progress: payload.progress ?? 0,
           });
         }
         this.notify();
       });
       this.unlistenList.push(u1);
 
-      const u2 = await listen<number>('vcamp:movement-direction', (event) => {
-        this.directionX = event.payload;
+      const u2 = await listenDesktopEvent<number>('vcamp:movement-direction', (dir) => {
+        this.directionX = dir;
         useCompanionStore.getState().setMovementDirection(this.directionX);
         this.notify();
       });
       this.unlistenList.push(u2);
 
-      const u3 = await listen('vcamp:movement-stopped', () => {
+      const u3 = await listenDesktopEvent('vcamp:movement-stopped', () => {
         this.activeMode = 'idle';
         useCompanionStore.getState().triggerAction('idle');
         useCompanionStore.getState().setJumpState({ isJumping: false, progress: 0 });
@@ -150,9 +148,9 @@ class DesktopMovementService {
       });
       this.unlistenList.push(u3);
 
-      const u4 = await listen<{ x: number; y: number }>('vcamp:window-moved', (event) => {
-        this.currentX = Math.round(event.payload.x);
-        this.currentY = Math.round(event.payload.y);
+      const u4 = await listenDesktopEvent<{ x: number; y: number }>('vcamp:window-moved', (payload) => {
+        this.currentX = Math.round(payload.x);
+        this.currentY = Math.round(payload.y);
         // Only sync drag updates if physics loop isn't driving active locomotion
         const phyState = companionMovementController.getState();
         if (phyState === 'IDLE' || phyState === 'DANCING' || phyState === 'TALKING' || phyState === 'INTERACTING') {
@@ -168,10 +166,9 @@ class DesktopMovementService {
   }
 
   public async initialize(): Promise<void> {
-    if (this.isTauri) {
+    if (isDesktopApp()) {
       try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        const [posX, posY] = await invoke<[number, number]>('get_window_position');
+        const [posX, posY] = await invokeDesktopCommand<[number, number]>('get_window_position', undefined, [24, 700]);
         this.currentX = Math.round(posX);
         this.currentY = Math.round(posY);
       } catch {}
@@ -260,14 +257,26 @@ class DesktopMovementService {
     } catch {}
   }
 
+  private async invokeNative(
+    command: string,
+    args?: Record<string, unknown>,
+    label?: string
+  ): Promise<void> {
+    if (!isDesktopApp()) return;
+    try {
+      await invokeDesktopCommand(command, args);
+    } catch (err) {
+      if (label) console.warn(`${label} failed:`, err);
+    }
+  }
+
   public async startDrag() {
     await this.stopMovement();
-    if (this.isTauri) {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('start_window_drag');
-      } catch {}
-    }
+    await this.invokeNative('start_window_drag');
+  }
+
+  public async endDrag() {
+    await this.invokeNative('end_window_drag');
   }
 
   // Horizontal Walking
@@ -287,18 +296,7 @@ class DesktopMovementService {
     useCompanionStore.getState().triggerAction('walk', 999999);
     const speed = this.getEffectiveSpeedPx();
 
-    if (this.isTauri) {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('start_native_walk', {
-          direction: -1.0,
-          speed,
-          boundary: this.boundaryMode,
-        });
-      } catch (err) {
-        console.warn('walkLeft failed:', err);
-      }
-    }
+    await this.invokeNative('start_native_walk', { direction: -1.0, speed, boundary: this.boundaryMode }, 'walkLeft');
     this.notify();
   }
 
@@ -310,18 +308,7 @@ class DesktopMovementService {
     useCompanionStore.getState().triggerAction('walk', 999999);
     const speed = this.getEffectiveSpeedPx();
 
-    if (this.isTauri) {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('start_native_walk', {
-          direction: 1.0,
-          speed,
-          boundary: this.boundaryMode,
-        });
-      } catch (err) {
-        console.warn('walkRight failed:', err);
-      }
-    }
+    await this.invokeNative('start_native_walk', { direction: 1.0, speed, boundary: this.boundaryMode }, 'walkRight');
     this.notify();
   }
 
@@ -332,18 +319,7 @@ class DesktopMovementService {
     useCompanionStore.getState().triggerAction('walk', 999999);
     const speed = this.getEffectiveSpeedPx();
 
-    if (this.isTauri) {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('start_native_vertical_walk', {
-          direction: -1.0,
-          speed,
-          boundary: this.boundaryMode,
-        });
-      } catch (err) {
-        console.warn('walkUp failed:', err);
-      }
-    }
+    await this.invokeNative('start_native_vertical_walk', { direction: -1.0, speed, boundary: this.boundaryMode }, 'walkUp');
     this.notify();
   }
 
@@ -353,18 +329,7 @@ class DesktopMovementService {
     useCompanionStore.getState().triggerAction('walk', 999999);
     const speed = this.getEffectiveSpeedPx();
 
-    if (this.isTauri) {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('start_native_vertical_walk', {
-          direction: 1.0,
-          speed,
-          boundary: this.boundaryMode,
-        });
-      } catch (err) {
-        console.warn('walkDown failed:', err);
-      }
-    }
+    await this.invokeNative('start_native_vertical_walk', { direction: 1.0, speed, boundary: this.boundaryMode }, 'walkDown');
     this.notify();
   }
 
@@ -377,19 +342,11 @@ class DesktopMovementService {
     useCompanionStore.getState().triggerAction('walk', 999999);
     const speed = this.getEffectiveSpeedPx();
 
-    if (this.isTauri) {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('start_native_diagonal_walk', {
-          dirX: dirX >= 0 ? 1.0 : -1.0,
-          dirY: dirY >= 0 ? 1.0 : -1.0,
-          speed,
-          boundary: this.boundaryMode,
-        });
-      } catch (err) {
-        console.warn('walkDiagonal failed:', err);
-      }
-    }
+    await this.invokeNative(
+      'start_native_diagonal_walk',
+      { dirX: dirX >= 0 ? 1.0 : -1.0, dirY: dirY >= 0 ? 1.0 : -1.0, speed, boundary: this.boundaryMode },
+      'walkDiagonal'
+    );
     this.notify();
   }
 
@@ -402,18 +359,7 @@ class DesktopMovementService {
     useCompanionStore.getState().triggerAction('run', 999999);
     const speed = Math.max(260, this.getEffectiveSpeedPx() * 1.8);
 
-    if (this.isTauri) {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('start_native_run', {
-          direction: this.directionX,
-          speed,
-          boundary: this.boundaryMode,
-        });
-      } catch (err) {
-        console.warn('startRun failed:', err);
-      }
-    }
+    await this.invokeNative('start_native_run', { direction: this.directionX, speed, boundary: this.boundaryMode }, 'startRun');
     this.notify();
   }
 
@@ -423,17 +369,7 @@ class DesktopMovementService {
     this.activeMode = 'jump';
     useCompanionStore.getState().triggerAction('play', durationMs + 200);
 
-    if (this.isTauri) {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('start_native_jump', {
-          height: heightPx,
-          durationMs,
-        });
-      } catch (err) {
-        console.warn('startJump failed:', err);
-      }
-    }
+    await this.invokeNative('start_native_jump', { height: heightPx, durationMs }, 'startJump');
     this.notify();
   }
 
@@ -444,17 +380,7 @@ class DesktopMovementService {
     useCompanionStore.getState().triggerAction('walk', 999999);
     const speed = this.getEffectiveSpeedPx() * 0.85;
 
-    if (this.isTauri) {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('start_native_wander', {
-          speed,
-          boundary: this.boundaryMode,
-        });
-      } catch (err) {
-        console.warn('startWander failed:', err);
-      }
-    }
+    await this.invokeNative('start_native_wander', { speed, boundary: this.boundaryMode }, 'startWander');
     this.notify();
   }
 
@@ -465,17 +391,7 @@ class DesktopMovementService {
     useCompanionStore.getState().triggerAction('walk', 999999);
     const speed = Math.max(140, this.getEffectiveSpeedPx() * 1.2);
 
-    if (this.isTauri) {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('start_native_follow_cursor', {
-          standoff: standoffPx,
-          speed,
-        });
-      } catch (err) {
-        console.warn('startFollowCursor failed:', err);
-      }
-    }
+    await this.invokeNative('start_native_follow_cursor', { standoff: standoffPx, speed }, 'startFollowCursor');
     this.notify();
   }
 
@@ -485,17 +401,7 @@ class DesktopMovementService {
     this.activeMode = 'circle';
     useCompanionStore.getState().triggerAction('walk', durationMs + 100);
 
-    if (this.isTauri) {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('start_native_circle', {
-          radius,
-          durationMs,
-        });
-      } catch (err) {
-        console.warn('startCircle failed:', err);
-      }
-    }
+    await this.invokeNative('start_native_circle', { radius, durationMs }, 'startCircle');
     this.notify();
   }
 
@@ -505,17 +411,7 @@ class DesktopMovementService {
     this.activeMode = 'move_edge';
     useCompanionStore.getState().triggerAction('walk', 850);
 
-    if (this.isTauri) {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('move_robot_to_edge', {
-          edge,
-          durationMs: 750,
-        });
-      } catch (err) {
-        console.warn('moveToEdge failed:', err);
-      }
-    }
+    await this.invokeNative('move_robot_to_edge', { edge, durationMs: 750 }, 'moveToEdge');
     this.notify();
   }
 
@@ -525,18 +421,7 @@ class DesktopMovementService {
     this.activeMode = 'move_to';
     useCompanionStore.getState().triggerAction('walk', durationMs + 100);
 
-    if (this.isTauri) {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('move_robot_to', {
-          x,
-          y,
-          durationMs,
-        });
-      } catch (err) {
-        console.warn('moveToPoint failed:', err);
-      }
-    }
+    await this.invokeNative('move_robot_to', { x, y, durationMs }, 'moveToPoint');
     this.notify();
   }
 
@@ -546,14 +431,7 @@ class DesktopMovementService {
     this.activeMode = 'return_home';
     useCompanionStore.getState().triggerAction('greet', 1800);
 
-    if (this.isTauri) {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('move_robot_home');
-      } catch (err) {
-        console.warn('returnToHome failed:', err);
-      }
-    }
+    await this.invokeNative('move_robot_home', undefined, 'returnToHome');
     this.notify();
   }
 
@@ -564,12 +442,7 @@ class DesktopMovementService {
     useCompanionStore.getState().triggerAction('idle');
     useCompanionStore.getState().setJumpState({ isJumping: false, progress: 0 });
 
-    if (this.isTauri) {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('stop_native_movement');
-      } catch {}
-    }
+    await this.invokeNative('stop_native_movement');
     this.notify();
   }
 
@@ -590,20 +463,18 @@ class DesktopMovementService {
 
   // Query Monitors and Virtual Desktop Bounds
   public async getAvailableMonitors(): Promise<MonitorInfo[]> {
-    if (this.isTauri) {
+    if (isDesktopApp()) {
       try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        return await invoke<MonitorInfo[]>('get_available_monitors');
+        return await invokeDesktopCommand<MonitorInfo[]>('get_available_monitors', undefined, []);
       } catch {}
     }
     return [];
   }
 
   public async getVirtualDesktopBounds(): Promise<VirtualDesktopBounds | null> {
-    if (this.isTauri) {
+    if (isDesktopApp()) {
       try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        return await invoke<VirtualDesktopBounds>('get_virtual_desktop_bounds');
+        return await invokeDesktopCommand<VirtualDesktopBounds | null>('get_virtual_desktop_bounds', undefined, null);
       } catch {}
     }
     return null;

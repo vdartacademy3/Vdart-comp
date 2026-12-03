@@ -76,3 +76,15 @@ body {
 .recording-pulse {
   animation: pulse-ring 1.6s infinite;
 }
+
+/* Native desktop window dragging in Electron/Tauri frameless windows */
+[data-tauri-drag-region] {
+  -webkit-app-region: drag;
+}
+
+[data-tauri-drag-region] button,
+[data-tauri-drag-region] input,
+[data-tauri-drag-region] select,
+[data-tauri-drag-region] a {
+  -webkit-app-region: no-drag;
+}

@@ -1,7 +1,46 @@
 import json
 from datetime import datetime
 from typing import Dict, List, Any
-from sklearn.metrics import accuracy_score, precision_recall_fscore_support, confusion_matrix
+from sqlalchemy.orm import Session
+
+
+def _compute_metrics(y_true: List[str], y_pred: List[str], labels: List[str]):
+    try:
+        from sklearn.metrics import accuracy_score, precision_recall_fscore_support, confusion_matrix
+        accuracy = float(accuracy_score(y_true, y_pred))
+        precision_m, recall_m, f1_m, _ = precision_recall_fscore_support(y_true, y_pred, average="macro", zero_division=0)
+        precision_w, recall_w, f1_w, _ = precision_recall_fscore_support(y_true, y_pred, average="weighted", zero_division=0)
+        p_class, r_class, f1_class, support = precision_recall_fscore_support(y_true, y_pred, labels=labels, zero_division=0)
+        cm = confusion_matrix(y_true, y_pred, labels=labels).tolist()
+        return accuracy, float(f1_m), float(f1_w), p_class, r_class, f1_class, support, cm
+    except ImportError:
+        idx_map = {lbl: i for i, lbl in enumerate(labels)}
+        n = len(labels)
+        cm = [[0] * n for _ in range(n)]
+        correct = 0
+        for yt, yp in zip(y_true, y_pred):
+            if yt == yp:
+                correct += 1
+            if yt in idx_map and yp in idx_map:
+                cm[idx_map[yt]][idx_map[yp]] += 1
+        accuracy = correct / len(y_true) if y_true else 0.0
+        p_class, r_class, f1_class, support = [], [], [], []
+        for i in range(n):
+            tp = cm[i][i]
+            fp = sum(cm[r][i] for r in range(n) if r != i)
+            fn = sum(cm[i][c] for c in range(n) if c != i)
+            sup = tp + fn
+            p = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+            r = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+            f1 = (2 * p * r / (p + r)) if (p + r) > 0 else 0.0
+            p_class.append(p)
+            r_class.append(r)
+            f1_class.append(f1)
+            support.append(sup)
+        f1_m = sum(f1_class) / n if n > 0 else 0.0
+        total_sup = sum(support)
+        f1_w = (sum(f * s for f, s in zip(f1_class, support)) / total_sup) if total_sup > 0 else 0.0
+        return accuracy, f1_m, f1_w, p_class, r_class, f1_class, support, cm
 from sqlalchemy.orm import Session
 from ..models.sentiment import ModelEvaluationRecord
 from .sentiment_service import sentiment_classifier, EMOTIONS
@@ -85,14 +124,11 @@ class EvaluationService:
             if pred == target:
                 lang_stats[lang]["correct"] += 1
 
-        # Calculate exact metrics using scikit-learn
+        # Calculate exact metrics cleanly (uses scikit-learn when available, pure-Python fallback in minimal desktop bundle)
         labels = sorted(list(set(y_true + y_pred)))
-        accuracy = float(accuracy_score(y_true, y_pred))
-        precision_m, recall_m, f1_m, _ = precision_recall_fscore_support(y_true, y_pred, average="macro", zero_division=0)
-        precision_w, recall_w, f1_w, _ = precision_recall_fscore_support(y_true, y_pred, average="weighted", zero_division=0)
+        accuracy, f1_m, f1_w, p_class, r_class, f1_class, support, cm_matrix = _compute_metrics(y_true, y_pred, labels)
 
         # Per-class metrics
-        p_class, r_class, f1_class, support = precision_recall_fscore_support(y_true, y_pred, labels=labels, zero_division=0)
         per_class_metrics = {}
         for idx, lbl in enumerate(labels):
             per_class_metrics[lbl] = {
@@ -103,10 +139,9 @@ class EvaluationService:
             }
 
         # Confusion Matrix
-        cm = confusion_matrix(y_true, y_pred, labels=labels)
         cm_dict = {
             "labels": labels,
-            "matrix": cm.tolist()
+            "matrix": cm_matrix
         }
 
         # Language breakdown accuracy

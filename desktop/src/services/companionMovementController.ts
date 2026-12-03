@@ -5,6 +5,7 @@
  */
 import { animationController } from './animationController';
 import { CompanionPhysicsEngine, companionPhysicsEngine } from './companionPhysicsEngine';
+import { invokeDesktopCommand, isDesktopApp } from './desktopBridge';
 import { desktopWindowDetector } from './desktopWindowDetector';
 import { ScreenBoundsRect, windowPlatformManager } from './windowPlatformManager';
 import { useCompanionStore } from '../stores/companionStore';
@@ -15,10 +16,6 @@ import {
 } from '../stores/desktopStore';
 
 const POSITION_STORAGE_KEY = 'vcamp_last_position';
-
-const isTauriEnv = (): boolean =>
-  typeof window !== 'undefined' &&
-  Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
 
 export class CompanionMovementController {
   private physics: CompanionPhysicsEngine;
@@ -144,7 +141,7 @@ export class CompanionMovementController {
     const taskbar = 48;
     const margin = 20;
 
-    if (!isTauriEnv()) {
+    if (!isDesktopApp()) {
       const w = typeof window !== 'undefined' ? window.screen?.width || window.innerWidth || 1920 : 1920;
       const h = typeof window !== 'undefined' ? window.screen?.height || window.innerHeight || 1080 : 1080;
       this.bounds = { x: 0, y: 0, width: w, height: h, groundY: Math.max(80, h - compH - taskbar - margin) };
@@ -152,14 +149,13 @@ export class CompanionMovementController {
     }
 
     try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      const monitors = await invoke<MonitorDisplayInfo[]>('get_available_monitors');
+      const monitors = await invokeDesktopCommand<MonitorDisplayInfo[]>('get_available_monitors', undefined, []);
       useDesktopStore.getState().setAvailableMonitors(monitors);
 
       const { multiMonitorBehavior, selectedMonitorName } = useDesktopStore.getState().settings;
 
       if (multiMonitorBehavior === 'entire_desktop' && monitors.length > 0) {
-        const vBounds = await invoke<{
+        const vBounds = await invokeDesktopCommand<{
           min_x: number;
           min_y: number;
           total_width: number;
@@ -189,7 +185,7 @@ export class CompanionMovementController {
           groundY: chosen.y + chosen.height - compH - taskbar - margin,
         };
       } else {
-        const mon = await invoke<{ x: number; y: number; width: number; height: number }>(
+        const mon = await invokeDesktopCommand<{ x: number; y: number; width: number; height: number }>(
           'get_desktop_bounds'
         );
         this.bounds = {
@@ -232,9 +228,8 @@ export class CompanionMovementController {
           );
           targetY = Math.max(this.bounds.y + 8, Math.min(parsed.y, this.bounds.groundY));
         }
-      } else if (isTauriEnv()) {
-        const { invoke } = await import('@tauri-apps/api/core');
-        const [wx, wy] = await invoke<[number, number]>('get_window_position');
+      } else if (isDesktopApp()) {
+        const [wx, wy] = await invokeDesktopCommand<[number, number]>('get_window_position', undefined, [24, 700]);
         targetX = wx;
         targetY = Math.min(wy, this.bounds.groundY);
       }
@@ -344,7 +339,7 @@ export class CompanionMovementController {
     this.lastSentX = rx;
     this.lastSentY = ry;
 
-    if (!isTauriEnv()) {
+    if (!isDesktopApp()) {
       try {
         localStorage.setItem(POSITION_STORAGE_KEY, JSON.stringify({ x: rx, y: ry }));
       } catch {}
@@ -353,8 +348,7 @@ export class CompanionMovementController {
 
     this.ipcInFlight = true;
     try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      await invoke('set_window_position', { x: rx, y: ry });
+      await invokeDesktopCommand('set_window_position', { x: rx, y: ry });
     } catch {
     } finally {
       this.ipcInFlight = false;
