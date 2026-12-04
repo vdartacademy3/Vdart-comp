@@ -1,3 +1,4 @@
+import hashlib
 import os
 import threading
 import time
@@ -6,6 +7,7 @@ from collections import deque
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -15,6 +17,8 @@ from .logging_config import logger
 from .migrations import run_migrations
 from .models.user import Employee, EmployeeRole
 from .auth.security import hash_password
+from .seeder import seed_default_role_accounts
+from .services.api_metrics_service import api_metrics_service
 from .services.companion_service import companion_service
 from .services.question_service import question_service
 from .services.team_schedule_service import team_schedule_service
@@ -30,6 +34,7 @@ from .routers import (
     questions,
     attendance,
     system,
+    hr,
 )
 
 
@@ -47,72 +52,9 @@ def init_db():
     if not settings.ENABLE_DEMO_ACCOUNTS:
         return
 
-    admin_pw = os.getenv("VCAMP_DEMO_ADMIN_PASSWORD", "").strip()
-    user_pw = os.getenv("VCAMP_DEMO_USER_PASSWORD", "").strip()
-    if not admin_pw or not user_pw:
-        return
-
     db = SessionLocal()
     try:
-        demo_specs = [
-            (
-                "admin@vcamp.ai",
-                "admin",
-                "VCamp Administrator",
-                admin_pw,
-                EmployeeRole.SUPER_ADMIN,
-                "Executive",
-                "VCAMP-ADMIN",
-                "HR & Platform Ops",
-                "Enterprise Console",
-            ),
-            (
-                "employee@vcamp.ai",
-                "employee",
-                "VCamp Employee",
-                user_pw,
-                EmployeeRole.EMPLOYEE,
-                "Engineering",
-                "VCAMP-EMP01",
-                "Core Product",
-                "VCamp Companion",
-            ),
-        ]
-        for email, username, full_name, raw_pw, role, dept, emp_code, team_name, proj_name in demo_specs:
-            existing = db.query(Employee).filter(Employee.email == email).first()
-            if existing is None:
-                emp = Employee(
-                    email=email,
-                    username=username,
-                    full_name=full_name,
-                    hashed_password=hash_password(raw_pw),
-                    role=role,
-                    employee_code=emp_code,
-                    department=dept,
-                    team=team_name,
-                    project=proj_name,
-                    attendance_status="Present",
-                    is_active=True,
-                )
-                db.add(emp)
-                db.commit()
-                db.refresh(emp)
-                companion_service.get_or_create_profile(db, emp)
-            else:
-                existing.hashed_password = hash_password(raw_pw)
-                existing.role = role
-                if not existing.employee_code:
-                    existing.employee_code = emp_code
-                if not existing.team:
-                    existing.team = team_name
-                if not existing.project:
-                    existing.project = proj_name
-                if not existing.attendance_status:
-                    existing.attendance_status = "Present"
-                existing.is_active = True
-                db.commit()
-                companion_service.get_or_create_profile(db, existing)
-        logger.info("Synchronized configured demo accounts (admin@vcamp.ai, employee@vcamp.ai).")
+        seed_default_role_accounts(db)
     finally:
         db.close()
 
@@ -135,6 +77,7 @@ app = FastAPI(
     redoc_url=None if _is_prod else "/api/redoc",
 )
 
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
@@ -144,59 +87,104 @@ app.add_middleware(
         else None
     ),
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
 )
 
 
-_AUTH_RATE_LOCK = threading.Lock()
-_AUTH_RATE_BUCKETS: dict[str, deque] = {}
-
-
-def _check_auth_http_rate_limit(key: str, max_attempts: int, window_seconds: int = 60) -> bool:
-    now = time.monotonic()
-    with _AUTH_RATE_LOCK:
-        dq = _AUTH_RATE_BUCKETS.setdefault(key, deque())
-        while dq and now - dq[0] > window_seconds:
-            dq.popleft()
-        if len(dq) >= max_attempts:
-            return False
-        dq.append(now)
-        return True
+def _resolve_rate_subject(request: Request) -> str:
+    xff = request.headers.get("x-forwarded-for", "").strip()
+    client_ip = xff.split(",")[0].strip() if xff else (request.client.host if request.client else "unknown")
+    auth_hdr = request.headers.get("authorization", "")
+    if auth_hdr.startswith("Bearer ") and len(auth_hdr) > 16:
+        tok_hash = hashlib.sha256(auth_hdr[7:].encode("utf-8")).hexdigest()[:16]
+        return f"tok:{tok_hash}"
+    return f"ip:{client_ip}"
 
 
 @app.middleware("http")
 async def security_and_request_logging_middleware(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
-    if request.method == "POST" and request.url.path in ("/api/auth/login", "/api/auth/register"):
-        client_ip = request.client.host if request.client else "unknown"
-        limit = 20 if request.url.path.endswith("/login") else 10
-        if not _check_auth_http_rate_limit(f"{request.url.path}:{client_ip}", limit):
+    path = request.url.path
+    method = request.method
+
+    rl_limit: int | None = None
+    rl_remaining: int | None = None
+    rl_reset: int | None = None
+
+    if path.startswith("/api/") and method != "OPTIONS":
+        tier = api_metrics_service.classify_tier(path)
+        subject = _resolve_rate_subject(request)
+        allowed, rl_limit, rl_remaining, rl_reset = api_metrics_service.check_rate_limit(tier, subject)
+        if not allowed:
+            retry_after = max(1, rl_reset - int(time.time()))
+            api_metrics_service.begin_request()
+            api_metrics_service.end_request(
+                method=method,
+                path=path,
+                status_code=429,
+                duration_ms=0.5,
+                request_id=request_id,
+            )
             return JSONResponse(
                 status_code=429,
-                content={"detail": "Too many authentication attempts; please retry shortly.", "request_id": request_id},
+                content={
+                    "detail": "Rate limit exceeded; please retry shortly.",
+                    "tier": tier,
+                    "request_id": request_id,
+                },
+                headers={
+                    "X-Request-ID": request_id,
+                    "X-RateLimit-Limit": str(rl_limit),
+                    "X-RateLimit-Remaining": "0",
+                    "X-RateLimit-Reset": str(rl_reset),
+                    "Retry-After": str(retry_after),
+                },
             )
+
     start = time.monotonic()
+    api_metrics_service.begin_request()
     try:
         response = await call_next(request)
     except Exception as exc:
-        logger.exception("Unhandled error request_id=%s path=%s: %s", request_id, request.url.path, exc)
+        elapsed_ms = round((time.monotonic() - start) * 1000.0, 2)
+        api_metrics_service.end_request(
+            method=method,
+            path=path,
+            status_code=500,
+            duration_ms=elapsed_ms,
+            request_id=request_id,
+        )
+        logger.exception("Unhandled error request_id=%s path=%s: %s", request_id, path, exc)
         return JSONResponse(
             status_code=500,
             content={"detail": "Internal server error", "request_id": request_id},
         )
     elapsed_ms = round((time.monotonic() - start) * 1000.0, 2)
+    api_metrics_service.end_request(
+        method=method,
+        path=path,
+        status_code=response.status_code,
+        duration_ms=elapsed_ms,
+        request_id=request_id,
+    )
     response.headers["X-Request-ID"] = request_id
+    response.headers["X-Response-Time-Ms"] = str(elapsed_ms)
+    response.headers["X-Worker-PID"] = str(os.getpid())
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    if request.url.path.startswith("/api/"):
+    if rl_limit is not None:
+        response.headers["X-RateLimit-Limit"] = str(rl_limit)
+        response.headers["X-RateLimit-Remaining"] = str(rl_remaining)
+        response.headers["X-RateLimit-Reset"] = str(rl_reset)
+    if path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     logger.info(
         "http request_id=%s method=%s path=%s status=%s duration_ms=%s",
         request_id,
-        request.method,
-        request.url.path,
+        method,
+        path,
         response.status_code,
         elapsed_ms,
     )
@@ -204,6 +192,7 @@ async def security_and_request_logging_middleware(request: Request, call_next):
 
 app.include_router(auth.router, prefix=settings.API_V1_STR)
 app.include_router(employees.router, prefix=settings.API_V1_STR)
+app.include_router(hr.router, prefix=settings.API_V1_STR)
 app.include_router(companion.router, prefix=settings.API_V1_STR)
 app.include_router(conversations.router, prefix=settings.API_V1_STR)
 app.include_router(sentiment.router, prefix=settings.API_V1_STR)

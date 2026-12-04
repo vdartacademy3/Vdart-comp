@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import Annotated, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -7,7 +7,8 @@ from ..models.user import Employee, EmployeeRole, AuditLog
 from ..schemas.employee import EmployeeResponse, EmployeeUpdate
 from ..schemas.auth import AdminCreateEmployeeRequest
 from ..auth.security import hash_password
-from ..auth.dependencies import get_current_employee, require_admin, require_super_admin
+from ..auth.dependencies import get_current_employee, require_admin, require_hr, require_super_admin
+from ..services.api_metrics_service import api_metrics_service
 
 router = APIRouter(prefix="/employees", tags=["Employee Management"])
 
@@ -22,11 +23,18 @@ def _clean_optional_str(value: Optional[str]) -> Optional[str]:
 @router.get("", response_model=List[EmployeeResponse])
 def list_employees(
     search: Optional[str] = None,
+    department: Optional[str] = None,
+    team: Optional[str] = None,
+    project: Optional[str] = None,
     attendance_status: Optional[str] = None,
-    current_employee: Employee = Depends(require_admin),
+    role: Optional[str] = None,
+    is_active: Optional[bool] = None,
+    limit: Annotated[Optional[int], Query(ge=1, le=2000)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    current_employee: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
-    """Admin / Super Admin endpoint to list and search employees."""
+    """HR / Admin endpoint to list, filter, and search employees across 600+ records."""
     query = db.query(Employee)
     if search and search.strip():
         term = f"%{search.strip()}%"
@@ -36,27 +44,60 @@ def list_employees(
                 Employee.email.ilike(term),
                 Employee.username.ilike(term),
                 Employee.employee_code.ilike(term),
+                Employee.department.ilike(term),
                 Employee.team.ilike(term),
                 Employee.project.ilike(term),
                 Employee.attendance_status.ilike(term),
             )
         )
+    if department and department.strip() and department.lower() != "all":
+        query = query.filter(Employee.department == department.strip())
+    if team and team.strip() and team.lower() != "all":
+        query = query.filter(Employee.team == team.strip())
+    if project and project.strip() and project.lower() != "all":
+        query = query.filter(Employee.project == project.strip())
     if attendance_status and attendance_status.strip() and attendance_status.lower() != "all":
         query = query.filter(Employee.attendance_status == attendance_status.strip())
-    return query.order_by(Employee.id.asc()).all()
+    if role and role.strip() and role.lower() != "all":
+        try:
+            role_enum = EmployeeRole(role.strip().upper())
+            query = query.filter(Employee.role == role_enum)
+        except ValueError:
+            pass
+    if is_active is not None:
+        query = query.filter(Employee.is_active == is_active)
+
+    query = query.order_by(Employee.id.asc())
+    if isinstance(offset, int) and offset > 0:
+        query = query.offset(offset)
+    if isinstance(limit, int) and limit > 0:
+        query = query.limit(limit)
+    return query.all()
 
 
 @router.post("", response_model=EmployeeResponse)
 def create_employee(
     request: AdminCreateEmployeeRequest,
-    current_employee: Employee = Depends(require_admin),
+    current_employee: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
-    """Admin endpoint to create a new employee account."""
+    """Admin / HR endpoint to create a new employee account (Admin required for elevated roles)."""
+    requested_role = request.role or EmployeeRole.EMPLOYEE
+    if requested_role != EmployeeRole.EMPLOYEE and current_employee.role not in (
+        EmployeeRole.ADMIN,
+        EmployeeRole.SUPER_ADMIN,
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Only Admins can provision HR or Administrator accounts",
+        )
+    if requested_role == EmployeeRole.SUPER_ADMIN and current_employee.role != EmployeeRole.SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="Only Super Admins can create Super Admin accounts")
+
     if db.query(Employee).filter(Employee.email == request.email).first():
-        raise HTTPException(status_code=400, detail="Email already registered")
+        raise HTTPException(status_code=400, detail="Email is already registered")
     if db.query(Employee).filter(Employee.username == request.username).first():
-        raise HTTPException(status_code=400, detail="Username already taken")
+        raise HTTPException(status_code=400, detail="Username is already taken")
 
     clean_emp_code = _clean_optional_str(request.employee_code)
     if clean_emp_code and db.query(Employee).filter(Employee.employee_code == clean_emp_code).first():
@@ -67,7 +108,7 @@ def create_employee(
         username=request.username,
         full_name=request.full_name,
         hashed_password=hash_password(request.password),
-        role=request.role or EmployeeRole.EMPLOYEE,
+        role=requested_role,
         employee_code=clean_emp_code,
         department=request.department or "Engineering",
         team=_clean_optional_str(request.team),
@@ -84,6 +125,7 @@ def create_employee(
     db.add(audit)
     db.commit()
     db.refresh(new_emp)
+    api_metrics_service.cache.invalidate("hr:")
     return new_emp
 
 @router.get("/{employee_id}", response_model=EmployeeResponse)
@@ -92,8 +134,12 @@ def get_employee(
     current_employee: Employee = Depends(get_current_employee),
     db: Session = Depends(get_db)
 ):
-    # Only allow self or admin to view employee metadata
-    if current_employee.id != employee_id and current_employee.role not in [EmployeeRole.ADMIN, EmployeeRole.SUPER_ADMIN]:
+    # Only allow self, HR, or admin to view employee metadata
+    if current_employee.id != employee_id and current_employee.role not in [
+        EmployeeRole.HR,
+        EmployeeRole.ADMIN,
+        EmployeeRole.SUPER_ADMIN,
+    ]:
         raise HTTPException(status_code=403, detail="Not authorized to view this employee")
 
     emp = db.query(Employee).filter(Employee.id == employee_id).first()
@@ -105,7 +151,7 @@ def get_employee(
 def update_employee(
     employee_id: int,
     update_data: EmployeeUpdate,
-    current_employee: Employee = Depends(require_admin),
+    current_employee: Employee = Depends(require_hr),
     db: Session = Depends(get_db)
 ):
     """Admin / HR endpoint to update employee directory, Employee ID, team, project, attendance, or status."""
@@ -118,8 +164,8 @@ def update_employee(
     if update_data.department is not None:
         emp.department = update_data.department
     if update_data.employee_code is not None:
-        if current_employee.role not in [EmployeeRole.ADMIN, EmployeeRole.SUPER_ADMIN]:
-            raise HTTPException(status_code=403, detail="Only Admins can update Employee ID")
+        if current_employee.role not in [EmployeeRole.HR, EmployeeRole.ADMIN, EmployeeRole.SUPER_ADMIN]:
+            raise HTTPException(status_code=403, detail="Only HR or Admins can update Employee ID")
         clean_code = _clean_optional_str(update_data.employee_code)
         if clean_code:
             existing_code = (
@@ -137,7 +183,7 @@ def update_employee(
     if update_data.attendance_status is not None:
         emp.attendance_status = _clean_optional_str(update_data.attendance_status) or "Active"
     
-    # Role updates require Super Admin
+    # Role updates require Super Admin (or Admin for HR/Employee)
     if update_data.role is not None:
         if current_employee.role != EmployeeRole.SUPER_ADMIN:
             raise HTTPException(status_code=403, detail="Only Super Admins can modify employee roles")
@@ -150,6 +196,7 @@ def update_employee(
 
     db.commit()
     db.refresh(emp)
+    api_metrics_service.cache.invalidate("hr:")
     return emp
 
 @router.delete("/{employee_id}")

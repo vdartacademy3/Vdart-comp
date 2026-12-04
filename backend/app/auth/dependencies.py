@@ -1,10 +1,11 @@
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from datetime import datetime
 from ..database import get_db
 from ..models.user import Employee, EmployeeRole, EmployeeSession
-from .security import decode_access_token
+from .security import decode_access_token, hash_token_digest
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
 
@@ -17,7 +18,7 @@ def get_current_employee(
         detail="Could not validate credentials or session expired",
         headers={"WWW-Authenticate": "Bearer"},
     )
-    if not token:
+    if not token or not isinstance(token, str):
         raise credentials_exception
 
     payload = decode_access_token(token)
@@ -33,9 +34,18 @@ def get_current_employee(
     except (ValueError, TypeError):
         raise credentials_exception
 
+    token_digest = hash_token_digest(token)
+    jti = payload.get("jti")
+    filters = [
+        EmployeeSession.token == token,
+        EmployeeSession.token == token_digest,
+    ]
+    if jti:
+        filters.append(EmployeeSession.session_uuid == str(jti))
+
     # Check active session revocation in DB if recorded
     revoked_session = db.query(EmployeeSession).filter(
-        EmployeeSession.token == token,
+        or_(*filters),
         EmployeeSession.is_revoked == True
     ).first()
     if revoked_session:
@@ -53,6 +63,16 @@ def get_current_employee(
         )
 
     return employee
+
+def require_hr(
+    current_employee: Employee = Depends(get_current_employee)
+) -> Employee:
+    if current_employee.role not in [EmployeeRole.HR, EmployeeRole.ADMIN, EmployeeRole.SUPER_ADMIN]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="HR or Administrative privileges required"
+        )
+    return current_employee
 
 def require_admin(
     current_employee: Employee = Depends(get_current_employee)

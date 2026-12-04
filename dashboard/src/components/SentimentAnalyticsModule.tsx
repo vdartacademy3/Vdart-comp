@@ -13,21 +13,58 @@ import {
 
 export const SentimentAnalyticsModule: React.FC = () => {
   const { employee } = useAuthStore();
-  const isAdmin = employee?.role === 'ADMIN' || employee?.role === 'SUPER_ADMIN';
+  const isAdmin =
+    employee?.role === 'HR' ||
+    employee?.role === 'ADMIN' ||
+    employee?.role === 'SUPER_ADMIN';
 
   const [viewMode, setViewMode] = useState<'personal' | 'organization'>(
     isAdmin ? 'organization' : 'personal'
   );
   const [analytics, setAnalytics] = useState<any>(null);
+  const [wellbeingTeams, setWellbeingTeams] = useState<any>(null);
+  const [departmentFilter, setDepartmentFilter] = useState<string>('all');
+  const [teamFilter, setTeamFilter] = useState<string>('all');
+  const [daysWindow, setDaysWindow] = useState<number>(30);
+  const [filterFacets, setFilterFacets] = useState<{ departments: string[]; teams: string[] }>({
+    departments: [],
+    teams: [],
+  });
   const [recentHistory, setRecentHistory] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    apiClient
+      .get<{ filter_options?: { departments?: string[]; teams?: string[] } }>('/hr/overview')
+      .then((ov) => {
+        setFilterFacets({
+          departments: ov.filter_options?.departments || [],
+          teams: ov.filter_options?.teams || [],
+        });
+      })
+      .catch(() => {});
+  }, [isAdmin]);
 
   const fetchAnalytics = async () => {
     setLoading(true);
     try {
-      const data = await apiClient.get(`/sentiment/analytics?scope=${viewMode}`);
+      const qs = new URLSearchParams({ scope: viewMode, days: String(daysWindow) });
+      if (viewMode === 'organization') {
+        if (departmentFilter !== 'all') qs.set('department', departmentFilter);
+        if (teamFilter !== 'all') qs.set('team', teamFilter);
+      }
+      const data = await apiClient.get(`/sentiment/analytics?${qs.toString()}`);
       setAnalytics(data);
-      if (viewMode === 'personal') {
+      if (viewMode === 'organization' && isAdmin) {
+        try {
+          const wbQs = new URLSearchParams({ days: String(daysWindow) });
+          if (departmentFilter !== 'all') wbQs.set('department', departmentFilter);
+          if (teamFilter !== 'all') wbQs.set('team', teamFilter);
+          const wb = await apiClient.get(`/hr/wellbeing?${wbQs.toString()}`);
+          setWellbeingTeams(wb);
+        } catch {}
+      } else if (viewMode === 'personal') {
         try {
           const hist = await apiClient.get('/sentiment/history?limit=15');
           setRecentHistory(Array.isArray(hist) ? hist : []);
@@ -42,7 +79,7 @@ export const SentimentAnalyticsModule: React.FC = () => {
 
   useEffect(() => {
     fetchAnalytics();
-  }, [viewMode]);
+  }, [viewMode, departmentFilter, teamFilter, daysWindow]);
 
   const emotionList = [
     { key: 'happy', label: 'Happy', color: 'bg-emerald-500' },
@@ -131,6 +168,43 @@ export const SentimentAnalyticsModule: React.FC = () => {
         </span>
       </div>
 
+      {viewMode === 'organization' && isAdmin && (
+        <div className="flex flex-wrap items-center gap-2.5 bg-white p-3 rounded-xl border border-slate-200 text-xs">
+          <select
+            value={departmentFilter}
+            onChange={(e) => setDepartmentFilter(e.target.value)}
+            aria-label="Wellbeing Department Filter"
+            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white outline-none"
+          >
+            <option value="all">All Departments</option>
+            {filterFacets.departments.map((d) => (
+              <option key={d} value={d}>{d}</option>
+            ))}
+          </select>
+          <select
+            value={teamFilter}
+            onChange={(e) => setTeamFilter(e.target.value)}
+            aria-label="Wellbeing Team Filter"
+            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white outline-none"
+          >
+            <option value="all">All Teams</option>
+            {filterFacets.teams.map((t) => (
+              <option key={t} value={t}>{t}</option>
+            ))}
+          </select>
+          <select
+            value={daysWindow}
+            onChange={(e) => setDaysWindow(Number(e.target.value))}
+            aria-label="Wellbeing Time Window"
+            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white outline-none"
+          >
+            <option value={7}>Last 7 days</option>
+            <option value={30}>Last 30 days</option>
+            <option value={90}>Last 90 days</option>
+          </select>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm space-y-1">
           <span className="text-[#64748B] text-xs">Analyzed Signals</span>
@@ -158,6 +232,35 @@ export const SentimentAnalyticsModule: React.FC = () => {
           </span>
         </div>
       </div>
+
+      {viewMode === 'organization' && wellbeingTeams?.team_aggregates?.length > 0 && (
+        <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-sm space-y-3">
+          <h3 className="text-sm font-bold text-[#172B4D] flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-[#1769D2]" /> Team Wellbeing Aggregates (k-Anonymity Enforced)
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {wellbeingTeams.team_aggregates.map((tm: any) => (
+              <div key={tm.name} className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-bold text-[#172B4D]">
+                  <span>{tm.name}</span>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[#64748B]">
+                    n={tm.employee_count}
+                  </span>
+                </div>
+                {tm.suppressed_for_privacy ? (
+                  <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                    Suppressed for employee anonymity (below threshold).
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-[#64748B]">
+                    Signals: {tm.record_count} • Dominant: {tm.dominant_emotion || 'neutral'} • Positive: {Math.round((tm.positive_rate || 0) * 100)}% • Workload concern: {Math.round((tm.workload_concern_rate || 0) * 100)}%
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {viewMode === 'organization' && departmentAggregates.length > 0 && (
         <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-sm space-y-3">

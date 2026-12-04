@@ -16,7 +16,7 @@ os.environ["VCAMP_ENABLE_DEMO_ACCOUNTS"] = "0"
 BACKEND_DIR = Path(__file__).resolve().parent.parent / "backend"
 sys.path.insert(0, str(BACKEND_DIR))
 
-from app.auth.dependencies import get_current_employee, require_admin  # noqa: E402
+from app.auth.dependencies import get_current_employee, require_admin, require_hr  # noqa: E402
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.migrations import run_migrations  # noqa: E402
@@ -143,8 +143,8 @@ def run_all():
             "employee reading HR organization analytics",
         )
 
-        # Verify FastAPI HTTP route dependency wiring enforces require_admin on every HR/Admin route
-        protected_routes = {
+        # Verify FastAPI HTTP route dependency wiring enforces require_hr / require_admin on every HR/Admin route
+        hr_protected_routes = {
             ("/api/employees", "GET"),
             ("/api/employees", "POST"),
             ("/api/employees/{employee_id}", "PUT"),
@@ -154,18 +154,40 @@ def run_all():
             ("/api/questions/upload", "POST"),
             ("/api/questions/upload/preview", "POST"),
             ("/api/questions/upload/batches", "GET"),
+        }
+        admin_protected_routes = {
             ("/api/system/audit-logs", "GET"),
             ("/api/system/backup", "POST"),
+            ("/api/system/session-activities", "GET"),
+            ("/api/system/performance", "GET"),
+            ("/api/system/rate-limits", "GET"),
         }
-        for route in app.routes:
-            path = getattr(route, "path", None)
+
+        def _iter_api_routes(routes, prefix=""):
+            for r in routes:
+                orig = getattr(r, "original_router", None)
+                ctx = getattr(r, "include_context", None)
+                if orig is not None:
+                    sub_prefix = prefix + (getattr(ctx, "prefix", "") if ctx else "")
+                    yield from _iter_api_routes(orig.routes, sub_prefix)
+                else:
+                    yield prefix + (getattr(r, "path", "") or ""), r
+
+        for path, route in _iter_api_routes(app.routes):
             methods = getattr(route, "methods", set()) or set()
+            dependant = getattr(route, "dependant", None)
+            dep_calls = {d.call for d in dependant.dependencies} if dependant else set()
             for method in methods:
-                if (path, method) in protected_routes:
-                    dep_calls = {d.call for d in route.dependant.dependencies}
+                if (path, method) in hr_protected_routes:
+                    assert (require_hr in dep_calls or require_admin in dep_calls), (
+                        f"Route {method} {path} must enforce require_hr or require_admin!"
+                    )
+                    hr_protected_routes.discard((path, method))
+                if (path, method) in admin_protected_routes:
                     assert require_admin in dep_calls, f"Route {method} {path} must enforce require_admin!"
-                    protected_routes.discard((path, method))
-        assert not protected_routes, f"Unverified HR routes missing from app.routes: {protected_routes}"
+                    admin_protected_routes.discard((path, method))
+        assert not hr_protected_routes, f"Unverified HR routes missing from app.routes: {hr_protected_routes}"
+        assert not admin_protected_routes, f"Unverified Admin routes missing from app.routes: {admin_protected_routes}"
 
         # 5. HR Admin still has full access to Employee Directory & Question Categories
         hr_list = employees.list_employees(current_employee=admin_user, db=db)

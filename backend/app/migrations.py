@@ -167,3 +167,36 @@ def run_migrations(engine: Engine) -> None:
                 )
             )
             logger.info("Applied database migration v7: overtime_management_production_v9")
+
+        if 8 not in applied:
+            # v8: HR role, structured login/logout session telemetry & 600-employee scaling indexes
+            _add_column_if_missing(conn, "employee_sessions", "session_uuid", "VARCHAR(64)")
+            _add_column_if_missing(conn, "employee_sessions", "ip_address", "VARCHAR(64)")
+            _add_column_if_missing(conn, "employee_sessions", "user_agent", "VARCHAR(500)")
+            _add_column_if_missing(conn, "employee_sessions", "last_seen_at", "DATETIME")
+            _add_column_if_missing(conn, "employee_sessions", "logout_at", "DATETIME")
+            _add_column_if_missing(conn, "employee_sessions", "logout_reason", "VARCHAR(64)")
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_emp_sess_uuid ON employee_sessions (session_uuid)"
+                )
+            )
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_employees_role ON employees (role)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_employees_department ON employees (department)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_employees_att_status ON employees (attendance_status)"))
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_login_act_emp_time ON login_activity_logs (employee_id, created_at)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_login_act_event_time ON login_activity_logs (event_type, created_at)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO schema_migrations (version, name) VALUES (8, 'rbac_hr_session_activity_scale_v10')"
+                )
+            )
+            logger.info("Applied database migration v8: rbac_hr_session_activity_scale_v10")

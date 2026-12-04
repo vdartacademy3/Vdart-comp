@@ -9,6 +9,7 @@ class EmployeeResponse(BaseModel):
     username: str
     full_name: str
     role: EmployeeRole
+    dashboard_target: Optional[str] = None
     employee_code: Optional[str] = None
     department: str
     team: Optional[str] = None

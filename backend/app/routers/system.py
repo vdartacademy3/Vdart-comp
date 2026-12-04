@@ -1,18 +1,24 @@
+import csv
+import io
 import json
+import os
 import sqlite3
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import text
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session
-from ..database import get_db
-from ..models.user import Employee, AuditLog
+from ..database import get_db, get_db_pool_stats
+from ..models.user import Employee, EmployeeSession, LoginActivityLog, AuditLog
 from ..models.conversation import Conversation, Message, UserMemory
 from ..models.sentiment import SentimentPrediction, QuestionInteraction
 from ..models.reminder import Reminder
 from ..auth.dependencies import get_current_employee, require_admin
 from ..config import settings
+from ..services.api_metrics_service import api_metrics_service
 
 router = APIRouter(prefix="/system", tags=["System & Diagnostics"])
 
@@ -161,3 +167,279 @@ def get_question_bank(
             return {"total": len(questions), "questions": questions[:limit]}
     except Exception:
         return {"questions": []}
+
+
+# ==============================================================================
+# PHASE 5: STRUCTURED LOGIN/LOGOUT SESSION ACTIVITY LOGS (ADMIN ONLY)
+# ==============================================================================
+
+CAPTURE_BOUNDARY_NOTICE = {
+    "telemetry_scope": "application_session_activity",
+    "packet_capture_enabled": False,
+    "captured_fields": [
+        "Authenticated user ID, employee code, email & RBAC role",
+        "Session UUID (JWT jti), auth method & login/logout/failure timestamps",
+        "Session duration in seconds, client IP (proxy-aware X-Forwarded-For), User-Agent & device label",
+    ],
+    "excluded_from_capture": [
+        "Raw network packets (L2/L3/L4 PCAP, TCP/UDP payloads, TLS inspection)",
+        "Keystrokes, screenshots, microphone/camera streams, or browser history",
+    ],
+    "distinction_note": (
+        "This log captures structured application-layer authentication & session lifecycle events in the database. "
+        "It is NOT a network packet capture (PCAP/DPI) tool and never intercepts raw network traffic."
+    ),
+}
+
+
+@router.get("/session-activities")
+def get_session_activities(
+    event_type: Optional[str] = None,
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    role: Optional[str] = None,
+    employee_id: Optional[int] = None,
+    search: Optional[str] = None,
+    ip_address: Optional[str] = None,
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    current_employee: Employee = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    query = db.query(LoginActivityLog)
+    if event_type and event_type.lower() != "all":
+        query = query.filter(LoginActivityLog.event_type == event_type.strip().upper())
+    if status_filter and status_filter.lower() != "all":
+        query = query.filter(LoginActivityLog.status == status_filter.strip().lower())
+    if role and role.lower() != "all":
+        query = query.filter(LoginActivityLog.role == role.strip().upper())
+    if employee_id is not None:
+        query = query.filter(LoginActivityLog.employee_id == employee_id)
+    if ip_address and ip_address.strip():
+        query = query.filter(LoginActivityLog.ip_address.ilike(f"%{ip_address.strip()}%"))
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        query = query.filter(
+            or_(
+                LoginActivityLog.email.ilike(term),
+                LoginActivityLog.username.ilike(term),
+                LoginActivityLog.employee_code.ilike(term),
+                LoginActivityLog.session_uuid.ilike(term),
+                LoginActivityLog.ip_address.ilike(term),
+                LoginActivityLog.device_info.ilike(term),
+            )
+        )
+
+    total = query.count()
+    rows = (
+        query.order_by(LoginActivityLog.created_at.desc(), LoginActivityLog.id.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+
+    now = datetime.utcnow()
+    since_24h = now - timedelta(hours=24)
+    active_sessions = (
+        db.query(func.count(EmployeeSession.id))
+        .filter(EmployeeSession.is_revoked == False, EmployeeSession.expires_at > now)
+        .scalar()
+        or 0
+    )
+    logins_24h = (
+        db.query(func.count(LoginActivityLog.id))
+        .filter(LoginActivityLog.event_type == "LOGIN_SUCCESS", LoginActivityLog.created_at >= since_24h)
+        .scalar()
+        or 0
+    )
+    failed_24h = (
+        db.query(func.count(LoginActivityLog.id))
+        .filter(LoginActivityLog.event_type == "LOGIN_FAILED", LoginActivityLog.created_at >= since_24h)
+        .scalar()
+        or 0
+    )
+    avg_dur = (
+        db.query(func.avg(LoginActivityLog.duration_seconds))
+        .filter(LoginActivityLog.duration_seconds.isnot(None))
+        .scalar()
+    )
+
+    return {
+        "capture_boundary": CAPTURE_BOUNDARY_NOTICE,
+        "summary": {
+            "total_matching_events": total,
+            "active_sessions": int(active_sessions),
+            "logins_last_24h": int(logins_24h),
+            "failed_logins_last_24h": int(failed_24h),
+            "avg_session_duration_seconds": round(float(avg_dur), 1) if avg_dur is not None else 0.0,
+        },
+        "items": [
+            {
+                "id": r.id,
+                "session_uuid": r.session_uuid,
+                "employee_id": r.employee_id,
+                "employee_code": r.employee_code,
+                "email": r.email,
+                "username": r.username,
+                "role": r.role,
+                "event_type": r.event_type,
+                "status": r.status,
+                "failure_reason": r.failure_reason,
+                "ip_address": r.ip_address,
+                "user_agent": r.user_agent,
+                "device_info": r.device_info,
+                "auth_method": r.auth_method,
+                "login_timestamp": r.login_timestamp.isoformat() if r.login_timestamp else None,
+                "logout_timestamp": r.logout_timestamp.isoformat() if r.logout_timestamp else None,
+                "duration_seconds": r.duration_seconds,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in rows
+        ],
+    }
+
+
+@router.get("/session-activities/export")
+def export_session_activities_csv(
+    event_type: Optional[str] = None,
+    limit: int = Query(default=1000, ge=1, le=10000),
+    current_employee: Employee = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    query = db.query(LoginActivityLog)
+    if event_type and event_type.lower() != "all":
+        query = query.filter(LoginActivityLog.event_type == event_type.strip().upper())
+    rows = query.order_by(LoginActivityLog.created_at.desc()).limit(limit).all()
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "id",
+            "event_type",
+            "status",
+            "session_uuid",
+            "employee_id",
+            "employee_code",
+            "email",
+            "role",
+            "ip_address",
+            "device_info",
+            "login_timestamp",
+            "logout_timestamp",
+            "duration_seconds",
+            "failure_reason",
+            "created_at",
+        ]
+    )
+    for r in rows:
+        writer.writerow(
+            [
+                r.id,
+                r.event_type,
+                r.status,
+                r.session_uuid or "",
+                r.employee_id or "",
+                r.employee_code or "",
+                r.email or "",
+                r.role or "",
+                r.ip_address or "",
+                r.device_info or "",
+                r.login_timestamp.isoformat() if r.login_timestamp else "",
+                r.logout_timestamp.isoformat() if r.logout_timestamp else "",
+                r.duration_seconds if r.duration_seconds is not None else "",
+                r.failure_reason or "",
+                r.created_at.isoformat() if r.created_at else "",
+            ]
+        )
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=vcamp_session_activity_logs.csv"},
+    )
+
+
+# ==============================================================================
+# PHASE 4 & 6: RPM MONITORING, RATE LIMITING, PERFORMANCE & CLUSTER STATUS
+# ==============================================================================
+
+
+class RateLimitUpdateRequest(BaseModel):
+    tier: str = Field(min_length=1, max_length=40)
+    max_requests: int = Field(ge=1, le=50000)
+    window_seconds: Optional[int] = Field(default=None, ge=1, le=3600)
+
+
+@router.get("/performance")
+def get_api_performance_metrics(
+    current_employee: Employee = Depends(require_admin),
+):
+    return api_metrics_service.get_performance_snapshot(db_pool_stats=get_db_pool_stats())
+
+
+@router.get("/rate-limits")
+def get_rate_limit_rules(
+    current_employee: Employee = Depends(require_admin),
+):
+    return {"rules": api_metrics_service.get_rules()}
+
+
+@router.put("/rate-limits")
+def update_rate_limit_rule(
+    payload: RateLimitUpdateRequest,
+    current_employee: Employee = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    try:
+        updated = api_metrics_service.update_rule(
+            tier=payload.tier,
+            max_requests=payload.max_requests,
+            window_seconds=payload.window_seconds,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    db.add(
+        AuditLog(
+            employee_id=current_employee.id,
+            action="UPDATE_RATE_LIMIT",
+            resource=f"TIER_{payload.tier}",
+            details=json.dumps(updated),
+        )
+    )
+    db.commit()
+    return updated
+
+
+@router.get("/cluster-status")
+def get_cluster_capacity_status(
+    current_employee: Employee = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    total_employees = db.query(func.count(Employee.id)).scalar() or 0
+    active_sessions = (
+        db.query(func.count(EmployeeSession.id))
+        .filter(EmployeeSession.is_revoked == False, EmployeeSession.expires_at > datetime.utcnow())
+        .scalar()
+        or 0
+    )
+    pool_stats = get_db_pool_stats()
+    is_pg = not settings.DATABASE_URL.startswith("sqlite")
+    configured_workers = int(os.getenv("WEB_CONCURRENCY", os.getenv("UVICORN_WORKERS", "2")))
+    return {
+        "target_employee_capacity": 600,
+        "registered_employees": int(total_employees),
+        "active_sessions": int(active_sessions),
+        "configured_workers": configured_workers,
+        "load_balancer_strategy": "nginx_least_conn",
+        "gzip_compression": True,
+        "database_pool": pool_stats,
+        "production_pg_ready": is_pg,
+        "worker_pid": os.getpid(),
+        "redis_shared_rate_limit": bool(os.getenv("REDIS_URL", "").strip()),
+        "recommendations": (
+            []
+            if is_pg
+            else [
+                "SQLite WAL is active for local/single-node testing; use PostgreSQL + Nginx least_conn upstream for multi-replica 600-employee production deployment."
+            ]
+        ),
+    }

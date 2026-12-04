@@ -136,8 +136,14 @@ class Settings(BaseModel):
     SENTIMENT_MODEL_VERSION: str = "vcamp-multilingual-v3.0"
     HR_MIN_AGGREGATION_THRESHOLD: int = int(os.getenv("VCAMP_HR_MIN_GROUP_SIZE", "3"))
 
-    # Demo Seeding (disabled by default unless explicitly enabled for local testing)
-    ENABLE_DEMO_ACCOUNTS: bool = os.getenv("VCAMP_ENABLE_DEMO_ACCOUNTS", "0") == "1"
+    # Demo / Default Role Seeding (enabled by default in development; override via VCAMP_ENABLE_DEMO_ACCOUNTS=0|1)
+    ENABLE_DEMO_ACCOUNTS: bool = (
+        os.getenv(
+            "VCAMP_ENABLE_DEMO_ACCOUNTS",
+            "0" if os.getenv("VCAMP_ENV", "development").strip().lower() == "production" else "1",
+        )
+        == "1"
+    )
 
     # Explicit CORS Origins (env-configurable, no wildcard when credentials are enabled)
     CORS_ORIGINS: list[str] = _resolve_cors_origins(

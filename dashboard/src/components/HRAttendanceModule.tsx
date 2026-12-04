@@ -179,7 +179,10 @@ const DEFAULT_OT_STATUSES = ['All OT', 'Pending Approval', 'Approved', 'Rejected
 
 export const HRAttendanceModule: React.FC = () => {
   const { employee } = useAuthStore();
-  const isAdmin = employee?.role === 'ADMIN' || employee?.role === 'SUPER_ADMIN';
+  const isAdmin =
+    employee?.role === 'HR' ||
+    employee?.role === 'ADMIN' ||
+    employee?.role === 'SUPER_ADMIN';
   const todayIso = getLocalTodayIso();
   const requestSeqRef = React.useRef(0);
 

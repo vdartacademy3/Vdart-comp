@@ -150,16 +150,23 @@ def delete_my_sentiment_history(
 @router.get("/analytics", response_model=SentimentAnalyticsSummary)
 def get_sentiment_analytics(
     scope: str = Query("personal", pattern="^(personal|organization)$"),
+    department: str = Query(None),
+    team: str = Query(None),
+    days: int = Query(30, ge=1, le=365),
     current_employee: Employee = Depends(get_current_employee),
     db: Session = Depends(get_db),
 ):
     """
     Privacy-preserving analytics:
     - Personal scope: strictly own non-deleted records.
-    - Organization scope (Admin/Super Admin only): aggregated workplace & department trends
+    - Organization scope (HR / Admin / Super Admin only): aggregated workplace & department trends
       with k-anonymity threshold suppression and zero private transcript exposure.
     """
-    is_org_allowed = current_employee.role in [EmployeeRole.ADMIN, EmployeeRole.SUPER_ADMIN]
+    is_org_allowed = current_employee.role in [
+        EmployeeRole.HR,
+        EmployeeRole.ADMIN,
+        EmployeeRole.SUPER_ADMIN,
+    ]
     if scope == "organization" and not is_org_allowed:
         raise HTTPException(
             status_code=403,
@@ -168,8 +175,34 @@ def get_sentiment_analytics(
     effective_scope = "organization" if scope == "organization" else "personal"
 
     base_query = db.query(SentimentPrediction).filter(SentimentPrediction.is_deleted == False)
+    if isinstance(days, int) and days > 0:
+        base_query = base_query.filter(SentimentPrediction.created_at >= datetime.utcnow() - timedelta(days=days))
     if effective_scope == "personal":
         base_query = base_query.filter(SentimentPrediction.employee_id == current_employee.id)
+    else:
+        emp_filter_q = db.query(Employee.id)
+        has_emp_filter = False
+        if isinstance(department, str) and department.strip() and department.lower() != "all":
+            emp_filter_q = emp_filter_q.filter(Employee.department == department.strip())
+            has_emp_filter = True
+        if isinstance(team, str) and team.strip() and team.lower() != "all":
+            emp_filter_q = emp_filter_q.filter(Employee.team == team.strip())
+            has_emp_filter = True
+        if has_emp_filter:
+            matching_ids = [row[0] for row in emp_filter_q.all()]
+            if not matching_ids:
+                return SentimentAnalyticsSummary(
+                    total_analyzed=0,
+                    dominant_emotion="neutral",
+                    emotion_distribution={},
+                    language_distribution={},
+                    context_distribution={},
+                    average_confidence=0.0,
+                    uncertainty_rate=0.0,
+                    department_aggregates=[],
+                    privacy_note="No consented records match the selected department/team filters.",
+                )
+            base_query = base_query.filter(SentimentPrediction.employee_id.in_(matching_ids))
 
     records = base_query.all()
     if not records:
