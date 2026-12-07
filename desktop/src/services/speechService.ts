@@ -1,4 +1,4 @@
-import { detectLanguage } from './groqService';
+import { detectLanguage } from './languageService';
 import { useCompanionStore } from '../stores/companionStore';
 import { animationController } from './animationController';
 

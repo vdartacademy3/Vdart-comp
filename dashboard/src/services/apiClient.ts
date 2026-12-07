@@ -1,11 +1,13 @@
 /// <reference types="vite/client" />
-const RESOLVED_API_URL = (
-  import.meta.env.VITE_API_BASE_URL ||
-  import.meta.env.VITE_BACKEND_URL ||
-  ''
-)
-  .trim()
-  .replace(/\/+$/, '');
+function normalizeApiBase(raw: string): string {
+  const clean = (raw || '').trim().replace(/\/+$/, '');
+  if (!clean) return '';
+  return clean.endsWith('/api') ? clean : `${clean}/api`;
+}
+
+const RESOLVED_API_URL = normalizeApiBase(
+  import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_BACKEND_URL || ''
+);
 const API_BASE_URL =
   RESOLVED_API_URL || (import.meta.env.PROD ? '/api' : 'http://localhost:8000/api');
 
@@ -49,14 +51,31 @@ class DashboardApiClient {
     }
 
     const url = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
-    const response = await fetch(url, {
-      ...options,
-      headers,
-    });
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        ...options,
+        headers,
+      });
+    } catch {
+      throw new Error('Unable to reach the VCamp backend server. Please check your network connection.');
+    }
 
     if (response.status === 401) {
       this.setToken(null);
       window.dispatchEvent(new CustomEvent('vcamp:dashboard-unauthorized'));
+    }
+
+    if (response.status === 429) {
+      const retryAfter = response.headers.get('Retry-After');
+      let detail = '';
+      try {
+        const d = await response.json();
+        detail = d.detail || '';
+      } catch {}
+      throw new Error(
+        detail || `Rate limit exceeded. Please wait ${retryAfter ? `${retryAfter}s` : 'a moment'} before retrying.`
+      );
     }
 
     if (!response.ok) {

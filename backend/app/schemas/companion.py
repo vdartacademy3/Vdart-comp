@@ -43,8 +43,8 @@ class CompanionProfileResponse(BaseModel):
     selected_character_id: str = "sheru_bhai"
     selected_avatar: Optional[str] = None
     character_settings_json: Optional[str] = None
-    ai_provider: str = "groq"
-    ai_model: str = "llama-3.3-70b-versatile"
+    ai_provider: str = "custom"
+    ai_model: str = "gemma3:1b"
     consent_sentiment: bool = True
     consent_memory: bool = True
     consent_questions: bool = True

@@ -1,13 +1,12 @@
 import os
-import threading
 import time
 import uuid
-from collections import deque
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
 from .config import settings
 from .database import engine, Base, SessionLocal
@@ -15,9 +14,12 @@ from .logging_config import logger
 from .migrations import run_migrations
 from .models.user import Employee, EmployeeRole
 from .auth.security import hash_password
+from .middleware.rate_limiter import rate_limiter
 from .services.companion_service import companion_service
 from .services.question_service import question_service
 from .services.team_schedule_service import team_schedule_service
+from .services.ai.ai_health import check_custom_ai_health
+from .services.ai.custom_model_client import custom_model_client
 
 from .routers import (
     auth,
@@ -121,8 +123,12 @@ def init_db():
 async def lifespan(app: FastAPI):
     init_db()
     logger.info("VCamp Backend initialized (data_dir=%s)", settings.DATA_DIR)
-    yield
-    logger.info("VCamp Backend shutting down.")
+    try:
+        yield
+    finally:
+        await custom_model_client.aclose()
+        await rate_limiter.aclose()
+        logger.info("VCamp Backend shutting down.")
 
 
 _is_prod = settings.ENVIRONMENT == "production" and not settings.DEBUG
@@ -149,33 +155,42 @@ app.add_middleware(
 )
 
 
-_AUTH_RATE_LOCK = threading.Lock()
-_AUTH_RATE_BUCKETS: dict[str, deque] = {}
-
-
-def _check_auth_http_rate_limit(key: str, max_attempts: int, window_seconds: int = 60) -> bool:
-    now = time.monotonic()
-    with _AUTH_RATE_LOCK:
-        dq = _AUTH_RATE_BUCKETS.setdefault(key, deque())
-        while dq and now - dq[0] > window_seconds:
-            dq.popleft()
-        if len(dq) >= max_attempts:
-            return False
-        dq.append(now)
-        return True
-
-
 @app.middleware("http")
 async def security_and_request_logging_middleware(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
-    if request.method == "POST" and request.url.path in ("/api/auth/login", "/api/auth/register"):
-        client_ip = request.client.host if request.client else "unknown"
-        limit = 20 if request.url.path.endswith("/login") else 10
-        if not _check_auth_http_rate_limit(f"{request.url.path}:{client_ip}", limit):
+
+    # Enforce request body size bounds (allow larger payloads only on dedicated file upload endpoints)
+    content_len_hdr = request.headers.get("Content-Length")
+    if content_len_hdr and content_len_hdr.isdigit():
+        max_allowed = (
+            settings.MAX_UPLOAD_SIZE_BYTES
+            if "/upload" in request.url.path
+            else settings.MAX_REQUEST_BODY_BYTES
+        )
+        if int(content_len_hdr) > max_allowed:
             return JSONResponse(
-                status_code=429,
-                content={"detail": "Too many authentication attempts; please retry shortly.", "request_id": request_id},
+                status_code=413,
+                content={"detail": "Request payload exceeds configured size limit", "request_id": request_id},
             )
+
+    rl_decision = await rate_limiter.check_request(request)
+    if rl_decision is not None and not rl_decision.allowed:
+        return JSONResponse(
+            status_code=429,
+            content={
+                "detail": f"Rate limit exceeded for {rl_decision.category}; retry in {rl_decision.retry_after}s.",
+                "category": rl_decision.category,
+                "retry_after": rl_decision.retry_after,
+                "request_id": request_id,
+            },
+            headers={
+                "Retry-After": str(rl_decision.retry_after),
+                "X-RateLimit-Limit": str(rl_decision.limit),
+                "X-RateLimit-Remaining": "0",
+                "X-Request-ID": request_id,
+            },
+        )
+
     start = time.monotonic()
     try:
         response = await call_next(request)
@@ -190,6 +205,11 @@ async def security_and_request_logging_middleware(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if _is_prod:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    if rl_decision is not None:
+        response.headers["X-RateLimit-Limit"] = str(rl_decision.limit)
+        response.headers["X-RateLimit-Remaining"] = str(rl_decision.remaining)
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     logger.info(
@@ -201,6 +221,32 @@ async def security_and_request_logging_middleware(request: Request, call_next):
         elapsed_ms,
     )
     return response
+
+
+@app.get("/health")
+def health_liveness():
+    return {"status": "ok", "service": settings.PROJECT_NAME, "version": settings.VERSION}
+
+
+@app.get("/health/ready")
+def health_readiness():
+    db = SessionLocal()
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    finally:
+        db.close()
+    return {
+        "status": "ready",
+        "database": "connected",
+        "db_dialect": "sqlite" if settings.DATABASE_URL.startswith("sqlite") else "postgresql",
+    }
+
+
+@app.get("/health/ai")
+async def health_custom_ai():
+    return await check_custom_ai_health()
 
 app.include_router(auth.router, prefix=settings.API_V1_STR)
 app.include_router(employees.router, prefix=settings.API_V1_STR)

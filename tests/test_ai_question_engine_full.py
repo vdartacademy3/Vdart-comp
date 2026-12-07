@@ -13,6 +13,7 @@ os.environ["VCAMP_DATA_DIR"] = TEST_DATA_DIR
 os.environ["VCAMP_USE_LOCAL_DEV_DB"] = "0"
 os.environ["VCAMP_ENABLE_DEMO_ACCOUNTS"] = "0"
 os.environ["VCAMP_HR_MIN_GROUP_SIZE"] = "2"
+os.environ["CUSTOM_AI_API_KEY"] = ""
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent / "backend"
 sys.path.insert(0, str(BACKEND_DIR))
@@ -289,9 +290,9 @@ def run_all():
         assert saved_ctx_a is not None and "sprint tasks" in (saved_ctx_a.context_summary or "").lower()
         assert saved_ctx_b is None, "Answering for Employee A must not touch Employee B context"
 
-        # Verify model router sequential fallback chain order
-        chain_groq = resolve_provider_chain(profile=prof_b, explicit_api_key="dummy_key")
-        assert chain_groq[0][0] == "groq" and chain_groq[-1][0] == "offline_contextual"
+        # Verify model router routes even legacy groq profile to custom model (never Groq)
+        chain_custom = resolve_provider_chain(profile=prof_b, explicit_api_key="dummy_key")
+        assert chain_custom[0][0] == "custom" and chain_custom[-1][0] == "offline_contextual"
         chain_offline = resolve_provider_chain(profile=prof_a)
         assert chain_offline == [("offline_contextual", "vcamp-contextual-engine", "", "")]
 

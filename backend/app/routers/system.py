@@ -39,8 +39,8 @@ def system_health(db: Session = Depends(get_db)):
         "database": db_status,
         "db_dialect": "sqlite" if settings.DATABASE_URL.startswith("sqlite") else "postgresql",
         "ai_provider": settings.AI_PROVIDER,
-        "groq_model": settings.GROQ_MODEL,
-        "whisper_model": settings.GROQ_WHISPER_MODEL,
+        "ai_model": settings.CUSTOM_AI_MODEL,
+        "stt_mode": settings.STT_MODE,
         "multilingual_sentiment_engine": "online",
         "supported_languages": ["ta", "en", "tanglish"],
     }

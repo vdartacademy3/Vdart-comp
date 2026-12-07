@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { reminderService, ReminderItem } from '../services/reminderService';
 import { speechService } from '../services/speechService';
-import { AudioRecordingService, transcribeAudioWithGroq } from '../services/transcriptionService';
+import { LocalSpeechCaptureService } from '../services/transcriptionService';
 import { useCompanionStore } from '../stores/companionStore';
 
 interface ReminderBubbleProps {
@@ -35,10 +35,8 @@ export const ReminderBubble: React.FC<ReminderBubbleProps> = ({ reminder, onClos
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [voiceFeedback, setVoiceFeedback] = useState<string | null>(null);
 
-  const recordingServiceRef = useRef<AudioRecordingService | null>(null);
+  const recordingServiceRef = useRef<LocalSpeechCaptureService | null>(null);
   const recordingTimerRef = useRef<NodeJS.Timeout | null>(null);
-
-  const { groqApiKey } = useCompanionStore();
 
   useEffect(() => {
     if (isRecording) {
@@ -88,25 +86,21 @@ export const ReminderBubble: React.FC<ReminderBubbleProps> = ({ reminder, onClos
     if (isTranscribing) return;
 
     if (isRecording) {
-      // Stop recording and transcribe
       setIsRecording(false);
       setIsTranscribing(true);
 
       try {
-        const audioBlob = await recordingServiceRef.current?.stopRecording();
-        if (audioBlob && audioBlob.size > 0) {
-          const transcription = await transcribeAudioWithGroq(audioBlob, groqApiKey);
-          const transcriptText = transcription?.text?.trim() || '';
-          if (transcriptText) {
-            const result = reminderService.handleVoiceCommand(transcriptText, reminder.id);
-            if (result.handled) {
-              setVoiceFeedback(result.feedback || 'Command processed.');
-              setTimeout(() => {
-                onClose?.();
-              }, 1200);
-            } else {
-              setVoiceFeedback(`Heard: "${transcriptText}". Say "Done" or "Snooze".`);
-            }
+        const transcription = await recordingServiceRef.current?.stopListening();
+        const transcriptText = transcription?.text?.trim() || '';
+        if (transcriptText) {
+          const result = reminderService.handleVoiceCommand(transcriptText, reminder.id);
+          if (result.handled) {
+            setVoiceFeedback(result.feedback || 'Command processed.');
+            setTimeout(() => {
+              onClose?.();
+            }, 1200);
+          } else {
+            setVoiceFeedback(`Heard: "${transcriptText}". Say "Done" or "Snooze".`);
           }
         }
       } catch (err) {
@@ -116,17 +110,15 @@ export const ReminderBubble: React.FC<ReminderBubbleProps> = ({ reminder, onClos
         setIsTranscribing(false);
       }
     } else {
-      // Start recording
       try {
-        // Halt any speaking before recording
         speechService.stop();
-        recordingServiceRef.current = new AudioRecordingService();
-        await recordingServiceRef.current.startRecording();
+        recordingServiceRef.current = new LocalSpeechCaptureService();
+        await recordingServiceRef.current.startListening();
         setIsRecording(true);
         setVoiceFeedback(null);
       } catch (err) {
         console.error('Failed to start microphone:', err);
-        setVoiceFeedback('Microphone unavailable.');
+        setVoiceFeedback('Microphone or live speech capture unavailable.');
       }
     }
   };

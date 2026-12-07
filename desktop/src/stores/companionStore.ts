@@ -134,8 +134,7 @@ interface CompanionStore {
   hasModelLoaded: boolean;
   modelError: string | null;
   activeLanguage: LanguageCode;
-  groqApiKey: string;
-  groqModel: string;
+  aiModel: string;
   systemPrompt: string;
   autoSpeak: boolean;
   speechRate: number;
@@ -185,8 +184,7 @@ interface CompanionStore {
   setHasModelLoaded: (loaded: boolean) => void;
   setModelError: (err: string | null) => void;
   setActiveLanguage: (lang: LanguageCode) => void;
-  setGroqApiKey: (key: string) => void;
-  setGroqModel: (model: string) => void;
+  setAiModel: (model: string) => void;
   setSystemPrompt: (prompt: string) => void;
   setAutoSpeak: (auto: boolean) => void;
   setSpeechRate: (rate: number) => void;
@@ -215,9 +213,7 @@ Language Guidelines:
 3. Keep responses conversational, concise, and helpful for a desktop companion.
 4. Your tone is supportive, intelligent, polite, and energetic.`;
 
-// Never embed provider API keys inside distributed frontend bundles
-const DEFAULT_GROQ_API_KEY = '';
-const DEFAULT_GROQ_MODEL = ((import.meta as any).env?.VITE_GROQ_MODEL as string) || 'llama-3.3-70b-versatile';
+const DEFAULT_CUSTOM_AI_MODEL = 'gemma3:1b';
 
 const CHAR_SELECTED_KEY = 'vcamp_selected_character';
 const CHAR_DEFAULT_KEY = 'vcamp_default_character';
@@ -275,8 +271,7 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
   hasModelLoaded: initialSelectedCharId === 'vcamp_robot',
   modelError: null,
   activeLanguage: 'auto',
-  groqApiKey: localStorage.getItem('vcamp_groq_api_key') || DEFAULT_GROQ_API_KEY,
-  groqModel: localStorage.getItem('vcamp_groq_model') || DEFAULT_GROQ_MODEL,
+  aiModel: localStorage.getItem('vcamp_ai_model') || DEFAULT_CUSTOM_AI_MODEL,
   systemPrompt: localStorage.getItem('vcamp_system_prompt') || DEFAULT_SYSTEM_PROMPT,
   autoSpeak: localStorage.getItem('vcamp_auto_speak') !== 'false',
   speechRate: 1.0,
@@ -483,33 +478,21 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
   setHasModelLoaded: (hasModelLoaded) => set({ hasModelLoaded }),
   setModelError: (modelError) => set({ modelError }),
   setActiveLanguage: (activeLanguage) => set({ activeLanguage }),
-  setGroqApiKey: (groqApiKey) => {
-    localStorage.setItem('vcamp_groq_api_key', groqApiKey);
+  setAiModel: (aiModel) => {
+    const cleanModel = (aiModel || DEFAULT_CUSTOM_AI_MODEL).trim();
+    localStorage.setItem('vcamp_ai_model', cleanModel);
     void localDataService.saveItem('vcamp_ai_config', {
-      groqApiKey,
-      groqModel: get().groqModel,
+      aiModel: cleanModel,
       systemPrompt: get().systemPrompt,
       autoSpeak: get().autoSpeak,
       speechVoice: get().speechVoice,
     });
-    set({ groqApiKey });
-  },
-  setGroqModel: (groqModel) => {
-    localStorage.setItem('vcamp_groq_model', groqModel);
-    void localDataService.saveItem('vcamp_ai_config', {
-      groqApiKey: get().groqApiKey,
-      groqModel,
-      systemPrompt: get().systemPrompt,
-      autoSpeak: get().autoSpeak,
-      speechVoice: get().speechVoice,
-    });
-    set({ groqModel });
+    set({ aiModel: cleanModel });
   },
   setSystemPrompt: (systemPrompt) => {
     localStorage.setItem('vcamp_system_prompt', systemPrompt);
     void localDataService.saveItem('vcamp_ai_config', {
-      groqApiKey: get().groqApiKey,
-      groqModel: get().groqModel,
+      aiModel: get().aiModel,
       systemPrompt,
       autoSpeak: get().autoSpeak,
       speechVoice: get().speechVoice,
@@ -519,8 +502,7 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
   setAutoSpeak: (autoSpeak) => {
     localStorage.setItem('vcamp_auto_speak', String(autoSpeak));
     void localDataService.saveItem('vcamp_ai_config', {
-      groqApiKey: get().groqApiKey,
-      groqModel: get().groqModel,
+      aiModel: get().aiModel,
       systemPrompt: get().systemPrompt,
       autoSpeak,
       speechVoice: get().speechVoice,
@@ -532,8 +514,7 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
   setSpeechVoice: (speechVoice) => {
     localStorage.setItem('vcamp_speech_voice', speechVoice);
     void localDataService.saveItem('vcamp_ai_config', {
-      groqApiKey: get().groqApiKey,
-      groqModel: get().groqModel,
+      aiModel: get().aiModel,
       systemPrompt: get().systemPrompt,
       autoSpeak: get().autoSpeak,
       speechVoice,
@@ -682,17 +663,18 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
       modelError: characterLoadError,
     }),
   hydrateDesktopPersistence: async () => {
+    try {
+      localStorage.removeItem('vcamp_groq_api_key');
+    } catch {}
     const aiCfg = await localDataService.loadItem<{
-      groqApiKey?: string;
-      groqModel?: string;
+      aiModel?: string;
       systemPrompt?: string;
       autoSpeak?: boolean;
       speechVoice?: string;
     } | null>('vcamp_ai_config', null);
     if (aiCfg) {
       set({
-        groqApiKey: aiCfg.groqApiKey ?? get().groqApiKey,
-        groqModel: aiCfg.groqModel ?? get().groqModel,
+        aiModel: aiCfg.aiModel ?? get().aiModel,
         systemPrompt: aiCfg.systemPrompt ?? get().systemPrompt,
         autoSpeak: typeof aiCfg.autoSpeak === 'boolean' ? aiCfg.autoSpeak : get().autoSpeak,
         speechVoice: aiCfg.speechVoice ?? get().speechVoice,

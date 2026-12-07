@@ -6,6 +6,7 @@ dist-electron/
 !desktop/build/
 .env
 .env.local
+API KEY.txt
 .pytest_cache/
 .test-*/
 LocalLow/

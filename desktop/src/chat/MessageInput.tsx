@@ -2,10 +2,9 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Send, Mic, MicOff, AlertCircle, Loader2 } from 'lucide-react';
 import { useConversationStore } from '../stores/conversationStore';
 import { useCompanionStore } from '../stores/companionStore';
-import { detectLanguage } from '../services/groqService';
+import { detectLanguage } from '../services/languageService';
 import {
   generateCompanionReply,
-  getSavedAIBaseUrl,
   getSavedAIProvider,
 } from '../services/aiProviderService';
 import { analyzeSentimentLocal } from '../services/sentimentService';
@@ -14,7 +13,7 @@ import {
   evaluatePatternQuestionTrigger,
   markPatternQuestionShown,
 } from '../services/sentimentAdaptation';
-import { AudioRecordingService, transcribeAudioWithGroq } from '../services/transcriptionService';
+import { LocalSpeechCaptureService } from '../services/transcriptionService';
 import { speechService } from '../services/speechService';
 import { reminderService } from '../services/reminderService';
 import { moodTimelineService } from '../services/moodTimelineService';
@@ -27,7 +26,7 @@ import {
   resolveResponseAnimationAction,
 } from '../characters/animationMapping';
 
-const recorder = new AudioRecordingService();
+const speechCapture = new LocalSpeechCaptureService();
 
 export const MessageInput: React.FC = () => {
   const [input, setInput] = useState('');
@@ -43,8 +42,7 @@ export const MessageInput: React.FC = () => {
     setIsRecording,
     isSpeaking,
     setIsSpeaking,
-    groqApiKey,
-    groqModel,
+    aiModel,
     systemPrompt,
     autoSpeak,
     speechRate,
@@ -124,8 +122,7 @@ export const MessageInput: React.FC = () => {
           const chatRes = await apiClient.post('/conversations/chat', {
             message: textToSend,
             ai_provider: getSavedAIProvider(),
-            ai_model: groqModel,
-            api_key: groqApiKey || undefined,
+            ai_model: aiModel,
           });
           replyContent = chatRes.companion_message?.text || '';
           const lang = chatRes.companion_message?.language;
@@ -143,12 +140,9 @@ export const MessageInput: React.FC = () => {
 
       if (!replyContent) {
         const provider = getSavedAIProvider();
-        const baseUrl = getSavedAIBaseUrl();
         const response = await generateCompanionReply({
           provider,
-          baseUrl,
-          apiKey: groqApiKey,
-          model: groqModel,
+          model: aiModel,
           systemPrompt,
           companionNickname: useCompanionStore.getState().companionNickname,
           messages: [...messages, userMsg],
@@ -254,11 +248,10 @@ export const MessageInput: React.FC = () => {
       try {
         setIsRecording(false);
         setTranscribing(true);
-        setStatusMessage('Transcribing voice input...');
+        setStatusMessage('Finalizing voice input...');
         setState('thinking');
 
-        const audioBlob = await recorder.stopRecording();
-        const transcription = await transcribeAudioWithGroq(audioBlob, groqApiKey);
+        const transcription = await speechCapture.stopListening();
 
         setTranscribing(false);
         setStatusMessage(null);
@@ -279,8 +272,8 @@ export const MessageInput: React.FC = () => {
       }
     } else {
       try {
-        if (!groqApiKey) {
-          setStatusMessage('Configure a Groq API key in Settings to use Whisper voice transcription.');
+        if (!speechCapture.isSupported()) {
+          setStatusMessage('Voice dictation requires Web Speech support; please type your message.');
           return;
         }
         if (isSpeaking) {
@@ -290,7 +283,7 @@ export const MessageInput: React.FC = () => {
         setStatusMessage('Listening... Click microphone again to send.');
         setIsRecording(true);
         setState('listening');
-        await recorder.startRecording();
+        await speechCapture.startListening();
       } catch (err: any) {
         setIsRecording(false);
         setStatusMessage(err.message);

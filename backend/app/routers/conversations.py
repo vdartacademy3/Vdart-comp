@@ -15,7 +15,7 @@ from ..schemas.conversation import (
 )
 from ..auth.dependencies import get_current_employee
 from ..services.companion_service import companion_service
-from ..services.groq_service import ai_provider_service
+from ..services.ai.ai_provider import ai_provider as ai_provider_service
 from ..services.sentiment_service import sentiment_classifier
 from ..services.question_service import question_service
 
@@ -165,17 +165,28 @@ async def chat_with_companion(
         memories_rows = db.query(UserMemory).filter(UserMemory.employee_id == current_employee.id).all()
         memories_list = [{"key": m.memory_key, "value": m.memory_value} for m in memories_rows]
 
-    ai_result = await ai_provider_service.generate_response(
-        user_message=request.message,
-        conversation_history=conv_history,
-        employee_memories=memories_list,
-        custom_system_prompt=profile.system_prompt,
-        companion_name=profile.companion_name,
-        provider=request.ai_provider or profile.ai_provider,
-        model=request.ai_model or profile.ai_model,
-        api_key=request.api_key,
-        context_emotion=context_emotion,
-    )
+    try:
+        ai_result = await ai_provider_service.generate_response(
+            user_message=request.message,
+            conversation_history=conv_history,
+            employee_memories=memories_list,
+            custom_system_prompt=profile.system_prompt,
+            companion_name=profile.companion_name,
+            provider=request.ai_provider or profile.ai_provider,
+            model=request.ai_model or profile.ai_model,
+            context_emotion=context_emotion,
+            user_key=f"emp:{current_employee.id}",
+        )
+    except Exception as exc:
+        from ..services.ai.ai_exceptions import AIRateLimitedError
+
+        if isinstance(exc, AIRateLimitedError):
+            raise HTTPException(
+                status_code=429,
+                detail=exc.message,
+                headers={"Retry-After": str(exc.retry_after)},
+            )
+        raise
 
     companion_msg = Message(
         conversation_id=conv.id,

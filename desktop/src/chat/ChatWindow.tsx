@@ -12,12 +12,10 @@ import { useConversationStore } from '../stores/conversationStore';
 import {
   AI_PROVIDERS,
   AIProviderId,
-  getSavedAIBaseUrl,
   getSavedAIProvider,
-  saveAIBaseUrl,
   saveAIProvider,
 } from '../services/aiProviderService';
-import { X, Trash2, Key, Maximize2, Sparkles } from 'lucide-react';
+import { X, Trash2, Cpu, Maximize2, Sparkles } from 'lucide-react';
 
 interface ChatWindowProps {
   style?: React.CSSProperties;
@@ -30,10 +28,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ style, className, embedd
     state,
     isChatOpen,
     setIsChatOpen,
-    groqApiKey,
-    setGroqApiKey,
-    groqModel,
-    setGroqModel,
+    aiModel,
+    setAiModel,
     setIsDashboardOpen,
     setActiveDashboardTab,
     characterDescriptors,
@@ -41,7 +37,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ style, className, embedd
   } = useCompanionStore();
   const { clearMessages } = useConversationStore();
 
-  const [showApiKeyModal, setShowApiKeyModal] = useState(false);
+  const [showAiConfigModal, setShowAiConfigModal] = useState(false);
   const [showActionsPanel, setShowActionsPanel] = useState(true);
   const [animState, setAnimState] = useState<AnimationControllerState>(() =>
     animationController.getState()
@@ -51,18 +47,14 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ style, className, embedd
     return animationController.subscribe((next) => setAnimState(next));
   }, []);
   const [provider, setProvider] = useState<AIProviderId>(() => getSavedAIProvider());
-  const [baseUrl, setBaseUrl] = useState(() => getSavedAIBaseUrl());
-  const [tempApiKey, setTempApiKey] = useState(groqApiKey);
-  const [tempModel, setTempModel] = useState(groqModel);
+  const [tempModel, setTempModel] = useState(aiModel);
 
   if (!embedded && !isChatOpen) return null;
 
   const handleSaveConfig = () => {
     saveAIProvider(provider);
-    saveAIBaseUrl(baseUrl);
-    setGroqApiKey(tempApiKey);
-    setGroqModel(tempModel);
-    setShowApiKeyModal(false);
+    setAiModel(tempModel);
+    setShowAiConfigModal(false);
   };
 
   return (
@@ -104,14 +96,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ style, className, embedd
           <button
             type="button"
             onClick={() => {
-              setTempApiKey(groqApiKey);
-              setTempModel(groqModel);
-              setShowApiKeyModal(true);
+              setTempModel(aiModel);
+              setShowAiConfigModal(true);
             }}
             className="p-1.5 hover:text-vcamp-primary hover:bg-vcamp-secondary rounded-lg transition-colors"
-            title="AI Provider & API Key"
+            title="AI Engine Mode"
           >
-            <Key className="w-3.5 h-3.5" />
+            <Cpu className="w-3.5 h-3.5" />
           </button>
 
           {!embedded && (
@@ -150,11 +141,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ style, className, embedd
         </div>
       </div>
 
-      {/* Modular AI Provider Popover */}
-      {showApiKeyModal && (
+      {/* Backend-Managed AI Mode Popover */}
+      {showAiConfigModal && (
         <div className="absolute inset-0 bg-white z-50 p-4 flex flex-col justify-center space-y-3 overflow-y-auto">
           <h3 className="text-sm font-bold text-vcamp-text flex items-center gap-1.5">
-            <Key className="w-4 h-4 text-vcamp-primary" /> AI Provider Configuration
+            <Cpu className="w-4 h-4 text-vcamp-primary" /> VCamp AI Engine
           </h3>
 
           <div className="space-y-2 text-xs">
@@ -167,7 +158,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ style, className, embedd
                   setProvider(next);
                   const found = AI_PROVIDERS.find((p) => p.id === next);
                   if (found) {
-                    setBaseUrl(found.defaultBaseUrl);
                     setTempModel(found.models[0]?.id || tempModel);
                   }
                 }}
@@ -181,47 +171,26 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ style, className, embedd
               </select>
             </div>
 
-            {provider === 'openai_compatible' && (
+            {provider !== 'offline' && (
               <div>
-                <label className="block font-semibold text-vcamp-text mb-1">Base URL</label>
+                <label className="block font-semibold text-vcamp-text mb-1">Model</label>
                 <input
-                  type="url"
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
+                  type="text"
+                  value={tempModel}
+                  onChange={(e) => setTempModel(e.target.value)}
                   className="w-full bg-white border border-vcamp-border rounded-lg p-2 text-vcamp-text outline-none focus:border-vcamp-primary"
                 />
+                <p className="mt-1 text-[10px] text-vcamp-muted">
+                  AI authentication and inference run securely on the VCamp backend.
+                </p>
               </div>
-            )}
-
-            {provider !== 'offline' && (
-              <>
-                <div>
-                  <label className="block font-semibold text-vcamp-text mb-1">Model</label>
-                  <input
-                    type="text"
-                    value={tempModel}
-                    onChange={(e) => setTempModel(e.target.value)}
-                    className="w-full bg-white border border-vcamp-border rounded-lg p-2 text-vcamp-text outline-none focus:border-vcamp-primary"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-vcamp-text mb-1">API Key</label>
-                  <input
-                    type="password"
-                    value={tempApiKey}
-                    onChange={(e) => setTempApiKey(e.target.value)}
-                    placeholder="Enter your provider API key"
-                    className="w-full bg-white border border-vcamp-border rounded-lg p-2 text-vcamp-text outline-none focus:border-vcamp-primary"
-                  />
-                </div>
-              </>
             )}
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setShowApiKeyModal(false)}
+              onClick={() => setShowAiConfigModal(false)}
               className="px-3 py-1.5 text-xs text-vcamp-muted hover:text-vcamp-text"
             >
               Cancel

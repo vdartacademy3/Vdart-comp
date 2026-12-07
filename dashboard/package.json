@@ -4,8 +4,8 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "node ../scripts/node-mem-safe.mjs dev",
-    "build": "node ../scripts/node-mem-safe.mjs build",
+    "dev": "node -e \"const fs=require('fs'),cp=require('child_process');const s='../scripts/node-mem-safe.mjs';if(fs.existsSync(s)){cp.execFileSync(process.execPath,[s,'dev',...process.argv.slice(2)],{stdio:'inherit'})}else{cp.execFileSync(process.execPath,['node_modules/vite/bin/vite.js',...process.argv.slice(2)],{stdio:'inherit'})}\"",
+    "build": "node -e \"const fs=require('fs'),cp=require('child_process');const s='../scripts/node-mem-safe.mjs';if(fs.existsSync(s)){cp.execFileSync(process.execPath,[s,'build'],{stdio:'inherit'})}else{cp.execFileSync(process.execPath,['node_modules/typescript/bin/tsc','--noEmit'],{stdio:'inherit'});cp.execFileSync(process.execPath,['node_modules/vite/bin/vite.js','build'],{stdio:'inherit'})}\"",
     "preview": "node ../scripts/node-mem-safe.mjs preview"
   },
   "dependencies": {

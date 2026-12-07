@@ -24,8 +24,8 @@ class CompanionProfile(Base):
     character_settings_json = Column(Text, nullable=True)
 
     # Modular AI Provider Settings (non-secret provider selection)
-    ai_provider = Column(String(40), default="groq")
-    ai_model = Column(String(120), default="llama-3.3-70b-versatile")
+    ai_provider = Column(String(40), default="custom")
+    ai_model = Column(String(120), default="gemma3:1b")
 
     # Explicit Consent & Retention Controls
     consent_sentiment = Column(Boolean, default=True)

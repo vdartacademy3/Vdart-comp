@@ -11,13 +11,10 @@ import {
   UncertaintyLevel 
 } from '../types';
 
-export const SENTIMENT_MODEL_VERSION = 'vcamp-sentiment-v2.1';
+export const SENTIMENT_MODEL_VERSION = 'vcamp-sentiment-v3.0';
 
 export interface AnalysisOptions {
   userId?: string;
-  useGroqFallback?: boolean;
-  groqApiKey?: string;
-  groqModel?: string;
   speechProsody?: SpeechProsodySignals;
 }
 
@@ -121,32 +118,7 @@ class SentimentEngine {
       }
     }
 
-    // 5. Optional LLM fallback for high uncertainty or ambiguous queries
-    if (
-      options.useGroqFallback && 
-      options.groqApiKey && 
-      (uncertainty === 'high' || primaryEmotion === 'ambiguous') &&
-      trimmed.length > 8
-    ) {
-      try {
-        const groqResult = await this.queryGroqSentiment(trimmed, options.groqApiKey, options.groqModel);
-        if (groqResult) {
-          if (groqResult.primary_emotion) {
-            primaryEmotion = groqResult.primary_emotion;
-          }
-          secondaryEmotions = groqResult.secondary_emotions || secondaryEmotions;
-          polarity = groqResult.sentiment_polarity || polarity;
-          confidence = Number(Math.min(0.95, Math.max(0.40, groqResult.confidence || confidence)).toFixed(2));
-          uncertainty = groqResult.uncertainty || 'moderate';
-          if (groqResult.evidence && Array.isArray(groqResult.evidence)) {
-            evidence.push(...groqResult.evidence.map((e) => `[LLM Reasoner] ${e}`));
-          }
-        }
-      } catch (err) {
-        console.warn('[SentimentEngine] Groq fallback failed, using rule-based classification:', err);
-      }
-    }
-
+    // Deterministic multi-signal output (non-clinical; server Custom AI handles conversational reasoning)
     const prediction: SentimentPrediction = {
       id: predictionId,
       userId,
@@ -189,55 +161,6 @@ class SentimentEngine {
   public getRecentSentiment(userId: string = 'default_user'): SentimentCategory {
     const recent = this.getRecentPrediction(userId);
     return recent?.primary_emotion || 'neutral';
-  }
-
-  private async queryGroqSentiment(
-    text: string, 
-    apiKey: string, 
-    model: string = 'qwen/qwen3.8-27b'
-  ): Promise<Partial<SentimentPrediction> | null> {
-    const systemPrompt = `You are an expert multilingual sentiment analysis engine specialized in English, Tamil script, and Tanglish.
-Analyze the user message and return ONLY a valid JSON object matching this schema:
-{
-  "primary_emotion": "happy"|"sad"|"angry"|"frustrated"|"neutral"|"excited"|"confused"|"anxious"|"calm"|"disappointed"|"motivated"|"tired"|"stressed"|"curious"|"mixed"|"ambiguous"|"insufficient_evidence",
-  "secondary_emotions": ["emotion1", "emotion2"],
-  "sentiment_polarity": "positive"|"negative"|"neutral"|"mixed",
-  "confidence": 0.0 to 1.0,
-  "uncertainty": "low"|"moderate"|"high",
-  "evidence": ["evidence point 1", "evidence point 2"]
-}
-Do not include any other markdown or text outside the JSON block.`;
-
-    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: text },
-        ],
-        temperature: 0.1,
-        response_format: { type: 'json_object' },
-      }),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Groq HTTP ${response.status}: ${await response.text()}`);
-    }
-
-    const json = await response.json();
-    const content = json.choices?.[0]?.message?.content;
-    if (!content) return null;
-
-    try {
-      return JSON.parse(content);
-    } catch {
-      return null;
-    }
   }
 }
 

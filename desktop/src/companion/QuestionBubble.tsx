@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { questionEngineService } from '../services/questionEngineService';
 import { QuestionItem } from '../services/questionBankService';
-import { AudioRecordingService, transcribeAudioWithGroq } from '../services/transcriptionService';
+import { LocalSpeechCaptureService } from '../services/transcriptionService';
 import { useCompanionStore } from '../stores/companionStore';
 
 interface QuestionBubbleProps {
@@ -35,11 +35,9 @@ export const QuestionBubble: React.FC<QuestionBubbleProps> = ({ onClose }) => {
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
 
-  const recordingServiceRef = useRef<AudioRecordingService | null>(null);
+  const recordingServiceRef = useRef<LocalSpeechCaptureService | null>(null);
   const recordingTimerRef = useRef<NodeJS.Timeout | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-
-  const { groqApiKey } = useCompanionStore();
 
   useEffect(() => {
     const unsub = questionEngineService.subscribe((state) => {
@@ -98,20 +96,17 @@ export const QuestionBubble: React.FC<QuestionBubbleProps> = ({ onClose }) => {
     if (isTranscribing || isThinking) return;
 
     if (isRecording) {
-      // Stop recording and transcribe with Groq Whisper
       setIsRecording(false);
       useCompanionStore.getState().setIsRecording(false);
       useCompanionStore.getState().setEmotion('thinking');
       setIsTranscribing(true);
       try {
         if (!recordingServiceRef.current) {
-          throw new Error('No active recorder');
+          throw new Error('No active speech session');
         }
-        const audioBlob = await recordingServiceRef.current.stopRecording();
-        const transcription = await transcribeAudioWithGroq(audioBlob, groqApiKey);
+        const transcription = await recordingServiceRef.current.stopListening();
         if (transcription.text && transcription.text.trim()) {
           setFreeformText(transcription.text.trim());
-          // Auto submit spoken answer
           await questionEngineService.submitAnswer(transcription.text.trim());
         }
       } catch (err: any) {
@@ -120,12 +115,11 @@ export const QuestionBubble: React.FC<QuestionBubbleProps> = ({ onClose }) => {
         setIsTranscribing(false);
       }
     } else {
-      // Start recording
       try {
         if (!recordingServiceRef.current) {
-          recordingServiceRef.current = new AudioRecordingService();
+          recordingServiceRef.current = new LocalSpeechCaptureService();
         }
-        await recordingServiceRef.current.startRecording();
+        await recordingServiceRef.current.startListening();
         setIsRecording(true);
         useCompanionStore.getState().setIsRecording(true);
         useCompanionStore.getState().setEmotion('listening');
@@ -137,7 +131,7 @@ export const QuestionBubble: React.FC<QuestionBubbleProps> = ({ onClose }) => {
 
   const handleSkip = () => {
     if (isRecording && recordingServiceRef.current) {
-      recordingServiceRef.current.cancelRecording();
+      recordingServiceRef.current.cancel();
       setIsRecording(false);
     }
     questionEngineService.skip();
@@ -146,7 +140,7 @@ export const QuestionBubble: React.FC<QuestionBubbleProps> = ({ onClose }) => {
 
   const handleSnooze = () => {
     if (isRecording && recordingServiceRef.current) {
-      recordingServiceRef.current.cancelRecording();
+      recordingServiceRef.current.cancel();
       setIsRecording(false);
     }
     questionEngineService.snooze(15);
@@ -155,7 +149,7 @@ export const QuestionBubble: React.FC<QuestionBubbleProps> = ({ onClose }) => {
 
   const handleDismiss = () => {
     if (isRecording && recordingServiceRef.current) {
-      recordingServiceRef.current.cancelRecording();
+      recordingServiceRef.current.cancel();
       setIsRecording(false);
     }
     questionEngineService.dismiss();

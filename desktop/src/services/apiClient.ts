@@ -1,14 +1,18 @@
 /// <reference types="vite/client" />
 import { getBundledBackendUrl } from './desktopBridge';
 
-const CONFIGURED_URL = (
+function normalizeApiBase(raw: string): string {
+  const clean = (raw || '').trim().replace(/\/+$/, '');
+  if (!clean) return '';
+  return clean.endsWith('/api') ? clean : `${clean}/api`;
+}
+
+const CONFIGURED_URL = normalizeApiBase(
   (import.meta.env.VCAMP_API_BASE_URL as string | undefined) ||
-  import.meta.env.VITE_API_BASE_URL ||
-  import.meta.env.VITE_BACKEND_URL ||
-  ''
-)
-  .trim()
-  .replace(/\/+$/, '');
+    import.meta.env.VITE_API_BASE_URL ||
+    import.meta.env.VITE_BACKEND_URL ||
+    ''
+);
 const DEFAULT_BACKEND_URL =
   CONFIGURED_URL || (import.meta.env.PROD ? '' : 'http://127.0.0.1:8000/api');
 
@@ -92,14 +96,31 @@ class ApiClient {
       );
     }
     const url = `${base}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
-    const response = await fetch(url, {
-      ...options,
-      headers,
-    });
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        ...options,
+        headers,
+      });
+    } catch {
+      throw new Error('Network error reaching VCamp backend server.');
+    }
 
     if (response.status === 401) {
       this.setToken(null);
       window.dispatchEvent(new CustomEvent('vcamp:auth-unauthorized'));
+    }
+
+    if (response.status === 429) {
+      const retryAfter = response.headers.get('Retry-After');
+      let detail = '';
+      try {
+        const d = await response.json();
+        detail = d.detail || '';
+      } catch {}
+      throw new Error(
+        detail || `Rate limit exceeded. Retry in ${retryAfter ? `${retryAfter}s` : 'a moment'}.`
+      );
     }
 
     if (!response.ok) {

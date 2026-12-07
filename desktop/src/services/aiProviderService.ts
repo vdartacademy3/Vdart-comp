@@ -1,83 +1,47 @@
 import { ChatMessage } from '../stores/conversationStore';
-import { detectLanguage } from './groqService';
-import { userProfileService } from './userProfileService';
+import { detectLanguage } from './languageService';
 
-export type AIProviderId = 'groq' | 'openai_compatible' | 'offline';
+export type AIProviderId = 'custom' | 'offline';
 
 export interface AIConfig {
   provider: AIProviderId;
-  baseUrl: string;
   model: string;
-  apiKey: string;
 }
 
 export const AI_PROVIDERS: Array<{
   id: AIProviderId;
   name: string;
-  defaultBaseUrl: string;
   models: Array<{ id: string; label: string }>;
 }> = [
   {
-    id: 'groq',
-    name: 'Groq Cloud LPU',
-    defaultBaseUrl: 'https://api.groq.com/openai/v1',
-    models: [
-      { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B Versatile (Recommended)' },
-      { id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B Instant (Low Latency)' },
-      { id: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B (Multilingual Tamil & English)' },
-      { id: 'mixtral-8x7b-32768', label: 'Mixtral 8x7B' },
-    ],
-  },
-  {
-    id: 'openai_compatible',
-    name: 'OpenAI-Compatible Endpoint (Local/Custom)',
-    defaultBaseUrl: 'http://127.0.0.1:11434/v1',
-    models: [
-      { id: 'gpt-4o-mini', label: 'GPT-4o Mini' },
-      { id: 'llama3.2', label: 'Local Llama 3.2 (Ollama)' },
-      { id: 'qwen2.5:7b', label: 'Local Qwen 2.5 7B' },
-    ],
+    id: 'custom',
+    name: 'VDart Custom Gemma AI (Backend-Managed)',
+    models: [{ id: 'gemma3:1b', label: 'VDart Gemma 3 1B (Hosted)' }],
   },
   {
     id: 'offline',
-    name: 'Offline Local Assistant (No API Required)',
-    defaultBaseUrl: '',
+    name: 'Offline Local Assistant',
     models: [{ id: 'vcamp-local-empathetic', label: 'VCamp Local Context Engine' }],
   },
 ];
 
 const PROVIDER_KEY = 'vcamp_ai_provider';
-const BASE_URL_KEY = 'vcamp_ai_base_url';
 
 export function getSavedAIProvider(): AIProviderId {
   try {
-    const val = localStorage.getItem(PROVIDER_KEY) as AIProviderId;
-    if (val === 'groq' || val === 'openai_compatible' || val === 'offline') return val;
+    const val = localStorage.getItem(PROVIDER_KEY);
+    if (val === 'offline') return 'offline';
   } catch {}
-  return 'groq';
+  return 'custom';
 }
 
 export function saveAIProvider(provider: AIProviderId): void {
   try {
-    localStorage.setItem(PROVIDER_KEY, provider);
+    localStorage.setItem(PROVIDER_KEY, provider === 'offline' ? 'offline' : 'custom');
   } catch {}
 }
 
-export function getSavedAIBaseUrl(): string {
-  try {
-    return localStorage.getItem(BASE_URL_KEY) || 'https://api.groq.com/openai/v1';
-  } catch {
-    return 'https://api.groq.com/openai/v1';
-  }
-}
-
-export function saveAIBaseUrl(url: string): void {
-  try {
-    localStorage.setItem(BASE_URL_KEY, url.trim());
-  } catch {}
-}
-
-function buildOfflineContextualReply(
+export function buildOfflineContextualReply(
   userText: string,
   lang: 'ta' | 'en' | 'tanglish',
   sentiment: string,
@@ -122,15 +86,17 @@ function buildOfflineContextualReply(
   if (sentiment === 'happy' || sentiment === 'excited' || sentiment === 'motivated') {
     return 'Glad to hear things are going well! Let me know what you would like to tackle next.';
   }
-  return 'Got it. I am running in Offline Local mode (configure a Groq or OpenAI-compatible key in Settings for full LLM responses).';
+  return 'I am currently using local offline assistance. Connect to your VCamp session for full Custom AI responses.';
 }
 
+/**
+ * Local offline fallback only — authenticated sessions always call backend `/conversations/chat`.
+ * Never makes direct calls from frontend JavaScript to external AI servers.
+ */
 export async function generateCompanionReply(options: {
   provider: AIProviderId;
-  baseUrl?: string;
-  apiKey: string;
   model: string;
-  systemPrompt: string;
+  systemPrompt?: string;
   companionNickname?: string;
   messages: ChatMessage[];
   detectedSentiment: string;
@@ -139,74 +105,9 @@ export async function generateCompanionReply(options: {
   const detectedLang = detectLanguage(lastMsg);
   const nick = (options.companionNickname || 'VCamp').trim() || 'VCamp';
 
-  if (options.provider === 'offline' || (options.provider === 'groq' && !options.apiKey.trim())) {
-    return {
-      content: buildOfflineContextualReply(lastMsg, detectedLang, options.detectedSentiment, nick),
-      language: detectedLang,
-      providerUsed: 'offline',
-    };
-  }
-
-  const personalizedContext = userProfileService.generatePersonalizedContext();
-  const safeSystemPrompt = `Your personal companion nickname chosen by the user is "${nick}".\n${options.systemPrompt}\n${personalizedContext}\n\nSafety: Do not propose executing unrestricted OS commands. Keep replies clear and concise.`;
-
-  const formattedMessages = [
-    { role: 'system', content: safeSystemPrompt },
-    ...options.messages.slice(-10).map((m) => ({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: m.content,
-    })),
-  ];
-
-  const base =
-    options.provider === 'groq'
-      ? 'https://api.groq.com/openai/v1'
-      : (options.baseUrl || 'http://127.0.0.1:11434/v1').replace(/\/+$/, '');
-
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+  return {
+    content: buildOfflineContextualReply(lastMsg, detectedLang, options.detectedSentiment, nick),
+    language: detectedLang,
+    providerUsed: 'offline_contextual',
   };
-  if (options.apiKey.trim()) {
-    headers['Authorization'] = `Bearer ${options.apiKey.trim()}`;
-  }
-
-  try {
-    const res = await fetch(`${base}/chat/completions`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model: options.model.trim() || 'llama-3.3-70b-versatile',
-        messages: formattedMessages,
-        temperature: 0.65,
-        max_tokens: 512,
-      }),
-    });
-
-    if (!res.ok) {
-      let msg = `AI Provider Error (${res.status})`;
-      try {
-        const err = await res.json();
-        msg = err.error?.message || msg;
-      } catch {}
-      throw new Error(msg);
-    }
-
-    const data = await res.json();
-    const content = data.choices?.[0]?.message?.content?.trim() || 'No response received.';
-    return {
-      content,
-      language: detectLanguage(content),
-      providerUsed: options.provider,
-    };
-  } catch (err) {
-    // Graceful recovery if network/provider fails transiently
-    if (options.provider !== 'groq' || !options.apiKey.trim()) {
-      return {
-        content: buildOfflineContextualReply(lastMsg, detectedLang, options.detectedSentiment, nick),
-        language: detectedLang,
-        providerUsed: 'offline_recovery',
-      };
-    }
-    throw err;
-  }
 }

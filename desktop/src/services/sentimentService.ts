@@ -54,17 +54,12 @@ export function analyzeSentimentLocal(text: string, options?: AnalysisOptions): 
  * Full contextual and multi-signal sentiment analysis engine call
  */
 export async function analyzeSentimentWithAI(
-  text: string, 
-  apiKey: string, 
-  model = 'qwen/qwen3.8-27b',
-  options?: Omit<AnalysisOptions, 'groqApiKey' | 'groqModel'>
+  text: string,
+  _apiKey?: string,
+  _model?: string,
+  options?: AnalysisOptions
 ): Promise<SentimentResult> {
-  const prediction = await sentimentEngine.analyze(text, {
-    ...options,
-    groqApiKey: apiKey,
-    groqModel: model,
-    useGroqFallback: Boolean(apiKey && apiKey.trim().length > 0),
-  });
+  const prediction = await sentimentEngine.analyze(text, options);
 
   return {
     sentiment: prediction.primary_emotion as SentimentType,

@@ -16,6 +16,7 @@ os.environ["VCAMP_DATA_DIR"] = TEST_DATA_DIR
 os.environ["VCAMP_USE_LOCAL_DEV_DB"] = "0"
 os.environ["VCAMP_ENABLE_DEMO_ACCOUNTS"] = "0"
 os.environ["VCAMP_HR_MIN_GROUP_SIZE"] = "3"
+os.environ["CUSTOM_AI_API_KEY"] = ""
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent / "backend"
 sys.path.insert(0, str(BACKEND_DIR))

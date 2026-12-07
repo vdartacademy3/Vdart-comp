@@ -19,6 +19,7 @@ from ..schemas.sentiment import (
 from ..auth.dependencies import get_current_employee
 from ..services.companion_service import companion_service
 from ..services.sentiment_service import sentiment_classifier, EMOTIONS
+from ..services.ai.ai_provider import StructuredResponseAnalysis, ai_provider
 
 router = APIRouter(prefix="/sentiment", tags=["Sentiment Intelligence"])
 
@@ -79,6 +80,19 @@ def analyze_text(
         model_version=res["model_version"],
         prediction_timestamp=res["prediction_timestamp"],
         is_uncertain=res["is_uncertain"],
+    )
+
+
+@router.post("/analyze-structured", response_model=StructuredResponseAnalysis)
+async def analyze_structured_feedback(
+    request: SentimentAnalyzeRequest,
+    current_employee: Employee = Depends(get_current_employee),
+):
+    """Non-clinical structured Custom AI response & sentiment contract."""
+    return await ai_provider.analyze_structured_response(
+        user_text=request.text,
+        category_hint="employee_feedback",
+        user_key=f"emp:{current_employee.id}",
     )
 
 

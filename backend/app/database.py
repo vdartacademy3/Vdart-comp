@@ -8,6 +8,9 @@ if is_sqlite:
     engine = create_engine(
         settings.DATABASE_URL,
         connect_args={"check_same_thread": False, "timeout": 15},
+        pool_size=30,
+        max_overflow=80,
+        pool_timeout=30,
         pool_pre_ping=True,
         echo=False,
     )
@@ -15,8 +18,8 @@ else:
     # Production PostgreSQL engine with managed connection pooling
     engine = create_engine(
         settings.DATABASE_URL,
-        pool_size=10,
-        max_overflow=20,
+        pool_size=25,
+        max_overflow=50,
         pool_timeout=30,
         pool_recycle=1800,
         pool_pre_ping=True,

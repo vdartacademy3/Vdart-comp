@@ -2,7 +2,6 @@ import { questionBankService, QuestionItem, MOOD_TO_CATEGORIES } from './questio
 import { userProfileService } from './userProfileService';
 import { useCompanionStore, SentimentType, RobotEmotion } from '../stores/companionStore';
 import { analyzeSentimentLocal } from './sentimentService';
-import { sendGroqChatMessage } from './groqService';
 import { speechService } from './speechService';
 import { moodTimelineService } from './moodTimelineService';
 import { apiClient } from './apiClient';
@@ -464,32 +463,12 @@ class QuestionEngineService {
       store.triggerAction('speak', 3000);
     }
 
-    // 4. Generate empathetic, conversational follow-up via Enterprise Backend or Groq AI
+    // 4. Use server-generated Custom AI follow-up reply, or empathetic contextual fallback offline
     try {
       const backendFollowup = await backendRespondPromise;
-      const apiKey = store.groqApiKey;
-      const model = store.groqModel || 'qwen/qwen3.8-27b';
-      const userLang = userProfileService.getActiveProfile().preferredLanguage;
-
-      let reply = backendFollowup?.followup_reply || '';
-      if (!reply && apiKey) {
-        const followUpPrompt = `You are VCamp, a warm, supportive, intelligent AI desktop companion.
-The user just answered a workplace check-in question.
-Question: "${qText}" (Category: ${qCategory})
-User's Answer: "${answerText}"
-Preferred Language: ${userLang} (Respond naturally in Tamil, English, or Tanglish matching user tone).
-
-Provide a brief, genuine, conversational 1-2 sentence empathetic reply acknowledging their response. If appropriate, offer a short encouraging note or thoughtful reflection. Do not repeat the question word for word.`;
-        const groqRes = await sendGroqChatMessage({
-          apiKey,
-          model,
-          systemPrompt: followUpPrompt,
-          messages: [{ id: 'ans_1', role: 'user', content: answerText, timestamp: Date.now() }],
-        });
-        reply = groqRes.content;
-      } else if (!reply) {
-        reply = `Thank you for sharing! I've noted that for your daily pacing. Take care!`;
-      }
+      const reply =
+        backendFollowup?.followup_reply ||
+        `Thank you for sharing! I've noted that for your daily pacing. Take care!`;
 
       this.assistantFollowUp = reply;
       this.isThinking = false;
@@ -509,7 +488,7 @@ Provide a brief, genuine, conversational 1-2 sentence empathetic reply acknowled
         this.dismiss();
       }, 7000);
     } catch (err) {
-      console.error('[QuestionEngine] Groq follow-up error:', err);
+      console.error('[QuestionEngine] Follow-up error:', err);
       this.assistantFollowUp = `Thank you for sharing your thoughts! I'm here to support your workday.`;
       this.isThinking = false;
       this.notify();

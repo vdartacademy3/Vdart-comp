@@ -16,8 +16,15 @@ def _add_column_if_missing(conn, table: str, col: str, ddl_type: str) -> None:
 
 
 def run_migrations(engine: Engine) -> None:
-    """Idempotent schema migration runner for SQLite databases."""
-    if not str(engine.url).startswith("sqlite"):
+    """Idempotent non-destructive schema migration & index runner for SQLite and PostgreSQL."""
+    is_sqlite = str(engine.url).startswith("sqlite")
+    if not is_sqlite:
+        with engine.begin() as conn:
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_conv_emp_updated ON conversations (employee_id, updated_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_msg_conv_created ON messages (conversation_id, created_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_sent_emp_created ON sentiment_predictions (employee_id, created_at)"))
+            conn.execute(text("UPDATE companion_profiles SET ai_provider = 'custom' WHERE lower(coalesce(ai_provider, '')) = 'groq'"))
+            conn.execute(text("UPDATE companion_profiles SET ai_model = 'gemma3:1b' WHERE lower(coalesce(ai_model, '')) LIKE 'llama%' OR lower(coalesce(ai_model, '')) LIKE 'qwen%'"))
         return
 
     with engine.begin() as conn:
@@ -167,3 +174,17 @@ def run_migrations(engine: Engine) -> None:
                 )
             )
             logger.info("Applied database migration v7: overtime_management_production_v9")
+
+        if 8 not in applied:
+            # v8: Migrate legacy groq profiles to custom gemma3:1b & add chat/sentiment scaling indexes
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_conv_emp_updated ON conversations (employee_id, updated_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_msg_conv_created ON messages (conversation_id, created_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_sent_emp_created ON sentiment_predictions (employee_id, created_at)"))
+            conn.execute(text("UPDATE companion_profiles SET ai_provider = 'custom' WHERE lower(coalesce(ai_provider, '')) = 'groq'"))
+            conn.execute(text("UPDATE companion_profiles SET ai_model = 'gemma3:1b' WHERE lower(coalesce(ai_model, '')) LIKE 'llama%' OR lower(coalesce(ai_model, '')) LIKE 'qwen%'"))
+            conn.execute(
+                text(
+                    "INSERT INTO schema_migrations (version, name) VALUES (8, 'custom_ai_provider_migration_v10')"
+                )
+            )
+            logger.info("Applied database migration v8: custom_ai_provider_migration_v10")

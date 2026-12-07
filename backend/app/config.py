@@ -124,12 +124,36 @@ class Settings(BaseModel):
         )
     )
 
-    # AI Provider Configuration (no hardcoded keys)
-    AI_PROVIDER: str = os.getenv("VCAMP_AI_PROVIDER", os.getenv("AI_PROVIDER", "groq"))
-    AI_BASE_URL: str = os.getenv("VCAMP_AI_BASE_URL", "https://api.groq.com/openai/v1")
-    GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", os.getenv("AI_API_KEY", ""))
-    GROQ_MODEL: str = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
-    GROQ_WHISPER_MODEL: str = os.getenv("GROQ_WHISPER_MODEL", "whisper-large-v3-turbo")
+    # Custom AI Model Server Configuration (never hardcode keys)
+    AI_PROVIDER: str = (
+        "offline"
+        if os.getenv("AI_PROVIDER", os.getenv("VCAMP_AI_PROVIDER", "custom")).strip().lower() == "offline"
+        else "custom"
+    )
+    CUSTOM_AI_BASE_URL: str = os.getenv("CUSTOM_AI_BASE_URL", "http://54.253.20.59:8000").strip().rstrip("/")
+    CUSTOM_AI_API_KEY: str = os.getenv("CUSTOM_AI_API_KEY", "").strip()
+    CUSTOM_AI_MODEL: str = os.getenv("CUSTOM_AI_MODEL", "gemma3:1b").strip()
+    CUSTOM_AI_CONNECT_TIMEOUT: float = float(os.getenv("CUSTOM_AI_CONNECT_TIMEOUT", "10"))
+    CUSTOM_AI_TIMEOUT: float = float(os.getenv("CUSTOM_AI_TIMEOUT", "60"))
+    CUSTOM_AI_MAX_RETRIES: int = int(os.getenv("CUSTOM_AI_MAX_RETRIES", "2"))
+    CUSTOM_AI_MAX_CONCURRENCY: int = int(os.getenv("CUSTOM_AI_MAX_CONCURRENCY", "6"))
+    CUSTOM_AI_PER_USER_CONCURRENCY: int = int(os.getenv("CUSTOM_AI_PER_USER_CONCURRENCY", "2"))
+    # Legacy optional STT model label retained strictly for diagnostics
+    STT_MODE: str = os.getenv("VCAMP_STT_MODE", "web_speech").strip().lower()
+
+    # Distributed Rate Limiting & Request Protection
+    REDIS_URL: str = os.getenv("REDIS_URL", "").strip()
+    RATE_LIMIT_ENABLED: bool = os.getenv("VCAMP_RATE_LIMIT_ENABLED", "1") != "0"
+    RATE_LIMIT_WINDOW_SECONDS: int = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60"))
+    RATE_LIMIT_LOGIN: int = int(os.getenv("RATE_LIMIT_LOGIN", "5"))
+    RATE_LIMIT_REGISTER: int = int(os.getenv("RATE_LIMIT_REGISTER", "5"))
+    RATE_LIMIT_AI_CHAT: int = int(os.getenv("RATE_LIMIT_AI_CHAT", "20"))
+    RATE_LIMIT_SENTIMENT: int = int(os.getenv("RATE_LIMIT_SENTIMENT", "15"))
+    RATE_LIMIT_QUESTIONS: int = int(os.getenv("RATE_LIMIT_QUESTIONS", "10"))
+    RATE_LIMIT_AUDIO: int = int(os.getenv("RATE_LIMIT_AUDIO", "10"))
+    RATE_LIMIT_UPLOADS: int = int(os.getenv("RATE_LIMIT_UPLOADS", "10"))
+    RATE_LIMIT_GENERAL: int = int(os.getenv("RATE_LIMIT_GENERAL", "60"))
+    MAX_REQUEST_BODY_BYTES: int = int(os.getenv("VCAMP_MAX_REQUEST_BODY_BYTES", str(2 * 1024 * 1024)))
 
     # Sentiment & Privacy Guardrails
     SENTIMENT_CONFIDENCE_THRESHOLD: float = 0.55

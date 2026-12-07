@@ -79,6 +79,15 @@ Output:
 - `release/VDart-Companion-Setup-x64.exe`
 - `release/SHA256SUMS.txt`
 
+### Render Backend Deployment
+- Blueprint: [render.yaml](file:///d:/Aathil/Vdart-comp/render.yaml) (`rootDir: backend`, `pip install -r requirements.txt`, `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check `/health/ready`).
+- Health endpoints: `/health` (liveness), `/health/ready` (DB readiness), `/health/ai` (Custom Gemma AI status & reachability).
+- Required Render Secrets / Env Vars: `CUSTOM_AI_BASE_URL`, `CUSTOM_AI_API_KEY`, `AI_PROVIDER=custom`, `DATABASE_URL` (PostgreSQL), `VCAMP_JWT_SECRET`, `FRONTEND_URL`, `VCAMP_CORS_ORIGINS`, optional `REDIS_URL`.
+
+### Dashboard Hosting (Netlify / Vercel)
+- Base directory: `dashboard` (`npm run build`, publish `dist`, SPA redirect rules in [netlify.toml](file:///d:/Aathil/Vdart-comp/dashboard/netlify.toml) & [vercel.json](file:///d:/Aathil/Vdart-comp/dashboard/vercel.json)).
+- Frontend Env Var: `VITE_API_BASE_URL=https://YOUR-RENDER-BACKEND.onrender.com` (never configure `CUSTOM_AI_API_KEY` in frontend env vars).
+
 ---
 
 ## Automated Verification Suite
