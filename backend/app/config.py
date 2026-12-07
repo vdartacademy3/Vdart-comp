@@ -1,6 +1,7 @@
 import os
 import secrets
 import sys
+import tempfile
 from pathlib import Path
 from pydantic import BaseModel
 
@@ -34,7 +35,14 @@ _load_dotenv()
 def _resolve_data_dir() -> Path:
     env_dir = os.getenv("VCAMP_DATA_DIR", "").strip()
     if env_dir:
-        return Path(env_dir)
+        candidate = Path(env_dir)
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+            return candidate
+        except OSError:
+            fallback = Path(tempfile.gettempdir()) / "vcamp_data"
+            fallback.mkdir(parents=True, exist_ok=True)
+            return fallback
     is_frozen = bool(getattr(sys, "frozen", False))
     if os.name == "nt" and os.getenv("VCAMP_DESKTOP_PORTABLE", "") != "1":
         appdata = os.getenv("APPDATA")
@@ -44,7 +52,18 @@ def _resolve_data_dir() -> Path:
 
 
 DATA_DIR = _resolve_data_dir()
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+try:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    DATA_DIR = Path(tempfile.gettempdir()) / "vcamp_data"
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+for _subdir in (DATA_DIR / "logs", DATA_DIR / "backups", DATA_DIR / "uploads" / "companion_models"):
+    _subdir.mkdir(parents=True, exist_ok=True)
+
+
+def _resolved_runtime_env() -> str:
+    return (os.getenv("VCAMP_ENV") or os.getenv("ENVIRONMENT") or "development").strip().lower()
 
 
 def _load_or_create_jwt_secret() -> str:
@@ -96,13 +115,14 @@ class Settings(BaseModel):
     API_V1_STR: str = "/api"
 
     # Environment & Deployment Mode
-    ENVIRONMENT: str = os.getenv("VCAMP_ENV", "development").strip().lower()
+    ENVIRONMENT: str = _resolved_runtime_env()
     DESKTOP_MODE: bool = (
         os.getenv("VCAMP_DESKTOP_MODE", "0") == "1"
-        or os.getenv("VCAMP_ENV", "").strip().lower() == "desktop"
+        or _resolved_runtime_env() == "desktop"
         or bool(getattr(sys, "frozen", False))
     )
     DEBUG: bool = os.getenv("VCAMP_DEBUG", "0") == "1"
+    EXPOSE_DOCS: bool = os.getenv("VCAMP_EXPOSE_DOCS", "0") == "1"
 
     # Paths
     DATA_DIR: Path = DATA_DIR
@@ -164,9 +184,7 @@ class Settings(BaseModel):
     ENABLE_DEMO_ACCOUNTS: bool = os.getenv("VCAMP_ENABLE_DEMO_ACCOUNTS", "0") == "1"
 
     # Explicit CORS Origins (env-configurable, no wildcard when credentials are enabled)
-    CORS_ORIGINS: list[str] = _resolve_cors_origins(
-        os.getenv("VCAMP_ENV", "development").strip().lower()
-    )
+    CORS_ORIGINS: list[str] = _resolve_cors_origins(_resolved_runtime_env())
 
 
 settings = Settings()

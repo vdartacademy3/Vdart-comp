@@ -8,16 +8,22 @@ services:
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health/ready
     envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.11"
       - key: ENVIRONMENT
         value: production
       - key: VCAMP_ENV
         value: production
       - key: VCAMP_DEBUG
         value: "0"
+      - key: VCAMP_EXPOSE_DOCS
+        value: "0"
       - key: VCAMP_ENABLE_DEMO_ACCOUNTS
         value: "0"
       - key: LOG_LEVEL
         value: INFO
+      - key: VCAMP_DATA_DIR
+        value: /tmp/vcamp_data
       - key: AI_PROVIDER
         value: custom
       - key: CUSTOM_AI_BASE_URL
@@ -36,20 +42,18 @@ services:
         value: "6"
       - key: CUSTOM_AI_PER_USER_CONCURRENCY
         value: "2"
+      # Set your existing production PostgreSQL connection string (e.g. postgresql://...?sslmode=require)
       - key: DATABASE_URL
-        fromDatabase:
-          name: vcamp-db
-          property: connectionString
+        sync: false
+      # Set your production Redis URL (redis://... or rediss://...) for distributed rate limiting
       - key: REDIS_URL
         sync: false
       - key: VCAMP_JWT_SECRET
         generateValue: true
-      - key: JWT_SECRET
-        sync: false
       - key: FRONTEND_URL
-        value: https://YOUR-DASHBOARD.netlify.app
+        sync: false
       - key: VCAMP_CORS_ORIGINS
-        value: https://YOUR-DASHBOARD.netlify.app,app://vcamp
+        sync: false
       - key: RATE_LIMIT_LOGIN
         value: "5"
       - key: RATE_LIMIT_REGISTER
@@ -66,9 +70,3 @@ services:
         value: "10"
       - key: RATE_LIMIT_GENERAL
         value: "60"
-
-databases:
-  - name: vcamp-db
-    databaseName: vcamp
-    user: vcamp
-    plan: starter

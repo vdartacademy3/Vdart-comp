@@ -1,40 +1,45 @@
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
 from .logging_config import logger
 
 
 def _existing_columns(conn, table_name: str) -> set[str]:
-    rows = conn.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
-    return {row[1] for row in rows}
+    inspector = inspect(conn)
+    if not inspector.has_table(table_name):
+        return set()
+    return {col["name"] for col in inspector.get_columns(table_name)}
+
+
+def _dialect_type(conn, ddl_type: str) -> str:
+    """Translate SQLite-style column DDL defaults cleanly for PostgreSQL when needed."""
+    if conn.dialect.name == "sqlite":
+        return ddl_type
+    out = ddl_type
+    out = out.replace("DATETIME", "TIMESTAMP")
+    out = out.replace("BOOLEAN DEFAULT 1", "BOOLEAN DEFAULT TRUE")
+    out = out.replace("BOOLEAN DEFAULT 0", "BOOLEAN DEFAULT FALSE")
+    return out
 
 
 def _add_column_if_missing(conn, table: str, col: str, ddl_type: str) -> None:
     cols = _existing_columns(conn, table)
     if cols and col not in cols:
-        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {ddl_type}"))
+        resolved_ddl = _dialect_type(conn, ddl_type)
+        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {resolved_ddl}"))
         logger.info("Migration added column %s.%s", table, col)
 
 
 def run_migrations(engine: Engine) -> None:
     """Idempotent non-destructive schema migration & index runner for SQLite and PostgreSQL."""
-    is_sqlite = str(engine.url).startswith("sqlite")
-    if not is_sqlite:
-        with engine.begin() as conn:
-            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_conv_emp_updated ON conversations (employee_id, updated_at)"))
-            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_msg_conv_created ON messages (conversation_id, created_at)"))
-            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_sent_emp_created ON sentiment_predictions (employee_id, created_at)"))
-            conn.execute(text("UPDATE companion_profiles SET ai_provider = 'custom' WHERE lower(coalesce(ai_provider, '')) = 'groq'"))
-            conn.execute(text("UPDATE companion_profiles SET ai_model = 'gemma3:1b' WHERE lower(coalesce(ai_model, '')) LIKE 'llama%' OR lower(coalesce(ai_model, '')) LIKE 'qwen%'"))
-        return
-
     with engine.begin() as conn:
+        ts_type = "DATETIME" if conn.dialect.name == "sqlite" else "TIMESTAMP"
         conn.execute(
             text(
-                """
+                f"""
                 CREATE TABLE IF NOT EXISTS schema_migrations (
                     version INTEGER PRIMARY KEY,
                     name TEXT NOT NULL,
-                    applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                    applied_at {ts_type} DEFAULT CURRENT_TIMESTAMP
                 )
                 """
             )
@@ -49,8 +54,8 @@ def run_migrations(engine: Engine) -> None:
             # v1: Companion consent, character selection, AI provider config
             _add_column_if_missing(conn, "companion_profiles", "selected_character_id", "VARCHAR(80) DEFAULT 'sheru_bhai'")
             _add_column_if_missing(conn, "companion_profiles", "character_settings_json", "TEXT")
-            _add_column_if_missing(conn, "companion_profiles", "ai_provider", "VARCHAR(40) DEFAULT 'groq'")
-            _add_column_if_missing(conn, "companion_profiles", "ai_model", "VARCHAR(120) DEFAULT 'llama-3.3-70b-versatile'")
+            _add_column_if_missing(conn, "companion_profiles", "ai_provider", "VARCHAR(40) DEFAULT 'custom'")
+            _add_column_if_missing(conn, "companion_profiles", "ai_model", "VARCHAR(120) DEFAULT 'gemma3:1b'")
             _add_column_if_missing(conn, "companion_profiles", "consent_sentiment", "BOOLEAN DEFAULT 1")
             _add_column_if_missing(conn, "companion_profiles", "consent_memory", "BOOLEAN DEFAULT 1")
             _add_column_if_missing(conn, "companion_profiles", "consent_questions", "BOOLEAN DEFAULT 1")

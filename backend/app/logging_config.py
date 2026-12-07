@@ -5,6 +5,7 @@ from .config import settings
 
 _SENSITIVE_PATTERNS = [
     (re.compile(r"(Bearer\s+)[A-Za-z0-9\-_\.]+", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"(x-api-key\s*[:=]\s*)[^\s,;]+", re.IGNORECASE), r"\1[REDACTED]"),
     (re.compile(r"(gsk_[A-Za-z0-9]{8,})", re.IGNORECASE), "[REDACTED_API_KEY]"),
     (re.compile(r"(sk-[A-Za-z0-9\-_]{8,})", re.IGNORECASE), "[REDACTED_API_KEY]"),
     (re.compile(r'("(?:password|api_key|token|access_token|secret)"\s*:\s*")[^"]*(")', re.IGNORECASE), r"\1[REDACTED]\2"),
@@ -33,12 +34,16 @@ def configure_logging() -> logging.Logger:
     console.setFormatter(fmt)
     logger.addHandler(console)
 
-    log_file = settings.LOG_DIR / "vcamp_backend.log"
-    file_handler = RotatingFileHandler(
-        log_file, maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8"
-    )
-    file_handler.setFormatter(fmt)
-    logger.addHandler(file_handler)
+    try:
+        settings.LOG_DIR.mkdir(parents=True, exist_ok=True)
+        log_file = settings.LOG_DIR / "vcamp_backend.log"
+        file_handler = RotatingFileHandler(
+            log_file, maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8"
+        )
+        file_handler.setFormatter(fmt)
+        logger.addHandler(file_handler)
+    except OSError:
+        pass
     return logger
 
 

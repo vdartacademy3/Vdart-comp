@@ -132,13 +132,14 @@ async def lifespan(app: FastAPI):
 
 
 _is_prod = settings.ENVIRONMENT == "production" and not settings.DEBUG
+_docs_enabled = (not _is_prod) or settings.EXPOSE_DOCS
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
     lifespan=lifespan,
-    docs_url=None if _is_prod else "/api/docs",
-    redoc_url=None if _is_prod else "/api/redoc",
+    docs_url="/api/docs" if _docs_enabled else None,
+    redoc_url="/api/redoc" if _docs_enabled else None,
 )
 
 app.add_middleware(
@@ -229,7 +230,7 @@ def health_liveness():
 
 
 @app.get("/health/ready")
-def health_readiness():
+async def health_readiness():
     db = SessionLocal()
     try:
         db.execute(text("SELECT 1"))
@@ -237,10 +238,12 @@ def health_readiness():
         raise HTTPException(status_code=503, detail="Database unavailable")
     finally:
         db.close()
+    rl_status = await rate_limiter.backend_status()
     return {
         "status": "ready",
         "database": "connected",
         "db_dialect": "sqlite" if settings.DATABASE_URL.startswith("sqlite") else "postgresql",
+        "rate_limiter": rl_status,
     }
 
 
@@ -259,6 +262,7 @@ app.include_router(questions.router, prefix=settings.API_V1_STR)
 app.include_router(attendance.router, prefix=settings.API_V1_STR)
 app.include_router(system.router, prefix=settings.API_V1_STR)
 
+settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads")
 
 
@@ -268,5 +272,5 @@ def root():
         "name": settings.PROJECT_NAME,
         "version": settings.VERSION,
         "status": "running",
-        "docs": "/api/docs",
+        "docs": app.docs_url,
     }

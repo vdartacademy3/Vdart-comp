@@ -218,5 +218,21 @@ class DistributedRateLimiter:
             return redis_decision
         return self._check_memory(bucket_key, policy)
 
+    async def backend_status(self) -> Dict[str, object]:
+        """Report distributed rate-limiter backend health without exposing credentials."""
+        url = (settings.REDIS_URL or "").strip()
+        if not settings.RATE_LIMIT_ENABLED:
+            return {"enabled": False, "mode": "disabled", "redis_configured": bool(url), "redis_connected": False}
+        if not url:
+            return {"enabled": True, "mode": "memory", "redis_configured": False, "redis_connected": False}
+        client = self._get_redis()
+        if client is None:
+            return {"enabled": True, "mode": "memory_fallback", "redis_configured": True, "redis_connected": False}
+        try:
+            await client.ping()
+            return {"enabled": True, "mode": "redis", "redis_configured": True, "redis_connected": True}
+        except Exception:
+            return {"enabled": True, "mode": "memory_fallback", "redis_configured": True, "redis_connected": False}
+
 
 rate_limiter = DistributedRateLimiter()
