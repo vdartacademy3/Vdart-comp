@@ -22,6 +22,7 @@ class AdminCreateEmployeeRequest(RegisterRequest):
 class LoginRequest(BaseModel):
     login: str
     password: str
+    expected_role: Optional[str] = Field(default=None, max_length=32)
 
 
 class PasswordResetRequest(BaseModel):
@@ -32,6 +33,8 @@ class PasswordResetRequest(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+    session_uuid: Optional[str] = None
+    dashboard_target: str = "employee"
     employee_id: int
     employee_code: Optional[str] = None
     email: str

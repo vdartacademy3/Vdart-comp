@@ -1,0 +1,59 @@
+{
+  "repo_id": "mrm8488/bert-tiny-finetuned-sms-spam-detection",
+  "revision": "main",
+  "commit_hash": "012e2681d92fa3f9be2ea08bd31cfa1db14599d2",
+  "bundle_sha256": "dc1bab463ad61c995ab0720f9b359e0b7bcb1494d42051770055f0f1c83a6e66",
+  "files": [
+    {
+      "filename": ".gitattributes",
+      "size_bytes": 790,
+      "sha256": "63e367f7468466447415f35c52584a3c3f397fe638e2f985b25ec29ac25bde14"
+    },
+    {
+      "filename": "README.md",
+      "size_bytes": 293,
+      "sha256": "8e0d04726282a4ff0f94b8c7417a5b2108daf0e07d45af64cce9f65ff1837080"
+    },
+    {
+      "filename": "config.json",
+      "size_bytes": 645,
+      "sha256": "b4fac7f69a9eda42ff401015cf0e26117fa7168ba7f8ca59ca6aa6f30aaceec1"
+    },
+    {
+      "filename": "flax_model.msgpack",
+      "size_bytes": 17546199,
+      "sha256": "2c12f9c8ae679e56a505bf7e5979bd39e7415d82e63a157d6486641c5827252c"
+    },
+    {
+      "filename": "model.safetensors",
+      "size_bytes": 17553502,
+      "sha256": "ab0c4d218285e0a236d8309607e8742b88c281edd4d090dbf36e7a2b4b774e18"
+    },
+    {
+      "filename": "pytorch_model.bin",
+      "size_bytes": 17565824,
+      "sha256": "2f3645d7e83cfc96cd781210dfc7dd879ef187a04df644d6a8f34138b9d6a9b1"
+    },
+    {
+      "filename": "special_tokens_map.json",
+      "size_bytes": 112,
+      "sha256": "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3"
+    },
+    {
+      "filename": "tokenizer_config.json",
+      "size_bytes": 324,
+      "sha256": "b0ef8a311fc6cd82e6048c9bdb7f16b4ede56f3cce1a1e4c7a89da6b04952a7b"
+    },
+    {
+      "filename": "training_args.bin",
+      "size_bytes": 2031,
+      "sha256": "b10bf42a18594fdedf4ec7422d233d87da8018c4a7fc8137e86f5466d7a2ac48"
+    },
+    {
+      "filename": "vocab.txt",
+      "size_bytes": 231508,
+      "sha256": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"
+    }
+  ],
+  "installed_at": "2026-12-08T12:22:53.634602"
+}

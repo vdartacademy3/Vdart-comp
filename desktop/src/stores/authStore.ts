@@ -8,7 +8,7 @@ export interface EmployeeUser {
   email: string;
   username: string;
   full_name: string;
-  role: 'SUPER_ADMIN' | 'ADMIN' | 'EMPLOYEE';
+  role: 'SUPER_ADMIN' | 'ADMIN' | 'HR' | 'EMPLOYEE';
   department: string;
   mode?: 'enterprise' | 'local';
 }

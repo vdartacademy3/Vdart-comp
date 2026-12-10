@@ -69,13 +69,23 @@ def classify_rate_limit(method: str, path: str) -> Optional[RateLimitPolicy]:
     norm_path = path.rstrip("/") or "/"
     win = max(1, int(settings.RATE_LIMIT_WINDOW_SECONDS))
 
-    if norm_path in ("/", "/health", "/health/ready", "/health/ai", "/api/system/health"):
+    if norm_path in ("/", "/health", "/health/ready", "/health/ai", "/api/system/health", "/api/ai/health"):
         return None
 
     if method == "POST" and norm_path == "/api/auth/login":
         return RateLimitPolicy("login", max(1, settings.RATE_LIMIT_LOGIN), win, "ip")
     if method == "POST" and norm_path == "/api/auth/register":
         return RateLimitPolicy("register", max(1, settings.RATE_LIMIT_REGISTER), win, "ip")
+    if norm_path.startswith("/api/ai/inference"):
+        return RateLimitPolicy("ai_inference", max(10, settings.RATE_LIMIT_AI_CHAT * 2), win, "user")
+    if norm_path.startswith("/api/ai/models/download"):
+        return RateLimitPolicy("ai_downloads", 20, win, "user")
+    if norm_path.startswith("/api/ai/"):
+        return RateLimitPolicy("ai_platform", max(60, settings.RATE_LIMIT_GENERAL * 2), win, "user")
+    if norm_path.startswith("/api/logs/"):
+        return RateLimitPolicy("logs", max(120, settings.RATE_LIMIT_GENERAL * 2), win, "user")
+    if norm_path.startswith("/api/sessions"):
+        return RateLimitPolicy("sessions", max(120, settings.RATE_LIMIT_GENERAL * 2), win, "user")
     if norm_path == "/api/conversations/chat":
         return RateLimitPolicy("ai_chat", max(1, settings.RATE_LIMIT_AI_CHAT), win, "user")
     if norm_path.startswith("/api/sentiment/analyze"):

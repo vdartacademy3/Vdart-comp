@@ -6,7 +6,7 @@ from typing import Annotated, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
-from ..auth.dependencies import get_current_employee, require_admin
+from ..auth.dependencies import get_current_employee, require_hr
 from ..database import get_db
 from ..models.attendance import (
     AttendanceAuditLog,
@@ -287,7 +287,7 @@ def hr_weekly_attendance(
     ot_status: Optional[str] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
-    _hr: Employee = Depends(require_admin),
+    _hr: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     return hr_attendance_service.get_weekly_employee_matrix(
@@ -308,7 +308,7 @@ def hr_weekly_attendance(
 def hr_employee_attendance_detail(
     employee_id: int,
     week_start: Optional[date] = None,
-    _hr: Employee = Depends(require_admin),
+    _hr: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     return hr_attendance_service.get_employee_detail(
@@ -322,7 +322,7 @@ def hr_employee_attendance_detail(
 def hr_correct_attendance_record(
     record_id: int,
     payload: AttendanceCorrectionRequest,
-    hr_actor: Employee = Depends(require_admin),
+    hr_actor: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     rec = hr_attendance_service.correct_daily_record(
@@ -339,7 +339,7 @@ def hr_correct_attendance_record(
 
 @router.get("/hr/incomplete-sessions")
 def hr_list_incomplete_sessions(
-    _hr: Employee = Depends(require_admin),
+    _hr: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     sessions = (
@@ -371,7 +371,7 @@ def hr_list_incomplete_sessions(
 def hr_resolve_incomplete_session(
     session_id: int,
     payload: IncompleteSessionResolveRequest,
-    hr_actor: Employee = Depends(require_admin),
+    hr_actor: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     sess = hr_attendance_service.resolve_incomplete_session(
@@ -385,7 +385,7 @@ def hr_resolve_incomplete_session(
 
 @router.get("/schedules")
 def list_team_schedules(
-    _hr: Employee = Depends(require_admin),
+    _hr: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     team_schedule_service.ensure_default_schedules(db)
@@ -396,7 +396,7 @@ def list_team_schedules(
 @router.post("/schedules")
 def create_or_update_team_schedule(
     payload: TeamScheduleCreate,
-    hr_actor: Employee = Depends(require_admin),
+    hr_actor: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     sched = team_schedule_service.upsert_schedule(db, payload, hr_actor.id)
@@ -406,7 +406,7 @@ def create_or_update_team_schedule(
 @router.post("/allocations")
 def assign_employee_team_project(
     payload: EmployeeAllocationRequest,
-    hr_actor: Employee = Depends(require_admin),
+    hr_actor: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     hist = team_schedule_service.assign_employee_team(
@@ -429,7 +429,7 @@ def assign_employee_team_project(
 @router.post("/hr/leaves")
 def register_approved_leave(
     payload: LeaveCreateRequest,
-    hr_actor: Employee = Depends(require_admin),
+    hr_actor: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     emp = db.query(Employee).filter(Employee.id == payload.employee_id).first()
@@ -479,7 +479,7 @@ def register_approved_leave(
 @router.get("/hr/devices")
 def hr_list_devices(
     status_filter: Optional[str] = None,
-    _hr: Employee = Depends(require_admin),
+    _hr: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     query = db.query(EmployeeDevice)
@@ -494,7 +494,7 @@ def hr_list_devices(
 def hr_approve_device(
     device_id: int,
     payload: Optional[DeviceActionRequest] = None,
-    hr_actor: Employee = Depends(require_admin),
+    hr_actor: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     reason = payload.reason if payload and payload.reason else "HR device approval"
@@ -507,7 +507,7 @@ def hr_approve_device(
 def hr_deactivate_device(
     device_id: int,
     payload: Optional[DeviceActionRequest] = None,
-    hr_actor: Employee = Depends(require_admin),
+    hr_actor: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     reason = payload.reason if payload and payload.reason else "HR device deactivation"
@@ -519,7 +519,7 @@ def hr_deactivate_device(
 @router.get("/hr/audit-logs")
 def hr_attendance_audit_logs(
     limit: int = Query(100, ge=1, le=500),
-    _hr: Employee = Depends(require_admin),
+    _hr: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     logs = (
@@ -550,7 +550,7 @@ def hr_attendance_audit_logs(
 @router.get("/exceptions")
 def list_attendance_exceptions(
     employee_id: Optional[int] = None,
-    _hr: Employee = Depends(require_admin),
+    _hr: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     q = db.query(AttendanceException)
@@ -576,7 +576,7 @@ def list_attendance_exceptions(
 @router.post("/exceptions")
 def create_attendance_exception(
     payload: AttendanceExceptionCreateRequest,
-    hr_actor: Employee = Depends(require_admin),
+    hr_actor: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     exc = team_schedule_service.create_exception(db, payload, hr_actor.id)
@@ -602,7 +602,7 @@ def create_attendance_exception(
 
 @router.get("/hr/ot/policies")
 def hr_list_ot_policies(
-    _hr: Employee = Depends(require_admin),
+    _hr: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     return overtime_service.list_policies(db)
@@ -611,7 +611,7 @@ def hr_list_ot_policies(
 @router.post("/hr/ot/policies")
 def hr_upsert_ot_policy(
     payload: OvertimePolicyUpsertRequest,
-    hr_actor: Employee = Depends(require_admin),
+    hr_actor: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     return overtime_service.upsert_policy(db, payload, hr_actor)
@@ -625,7 +625,7 @@ def hr_list_ot_records(
     status_filter: Annotated[Optional[str], Query(alias="status")] = None,
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
-    _hr: Employee = Depends(require_admin),
+    _hr: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     return overtime_service.list_hr_ot_records(
@@ -643,7 +643,7 @@ def hr_list_ot_records(
 def hr_decide_ot_record(
     record_id: int,
     payload: OvertimeDecisionRequest,
-    hr_actor: Employee = Depends(require_admin),
+    hr_actor: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     enforce_rate_limit(f"ot_decide:{hr_actor.id}", max_requests=120, window_seconds=60)
@@ -669,7 +669,7 @@ def hr_export_ot_report(
     status_filter: Annotated[Optional[str], Query(alias="status")] = None,
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
-    _hr: Employee = Depends(require_admin),
+    _hr: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     content = overtime_service.export_ot_report(

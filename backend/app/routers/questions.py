@@ -27,7 +27,7 @@ from ..schemas.question import (
     QuestionRespondRequest,
     QuestionGeneratePreviewRequest,
 )
-from ..auth.dependencies import get_current_employee, require_admin
+from ..auth.dependencies import get_current_employee, require_hr
 from ..services.companion_service import companion_service
 from ..services.question_service import question_service
 from ..services.question_file_parser import (
@@ -90,7 +90,7 @@ def _reference_to_response(ref: QuestionReference) -> QuestionReferenceResponse:
 @router.get("/categories", response_model=List[QuestionCategoryResponse])
 def list_categories(
     include_inactive: bool = True,
-    current_employee: Employee = Depends(require_admin),
+    current_employee: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     question_service.ensure_default_categories(db)
@@ -104,7 +104,7 @@ def list_categories(
 @router.post("/categories", response_model=QuestionCategoryResponse)
 def create_category(
     payload: QuestionCategoryCreate,
-    current_employee: Employee = Depends(require_admin),
+    current_employee: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     clean_name = " ".join(payload.name.strip().split())
@@ -136,7 +136,7 @@ def create_category(
 def update_category(
     category_id: int,
     payload: QuestionCategoryUpdate,
-    current_employee: Employee = Depends(require_admin),
+    current_employee: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     cat = db.query(QuestionCategory).filter(QuestionCategory.id == category_id).first()
@@ -172,7 +172,7 @@ def update_category(
 @router.delete("/categories/{category_id}")
 def delete_category(
     category_id: int,
-    current_employee: Employee = Depends(require_admin),
+    current_employee: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     cat = db.query(QuestionCategory).filter(QuestionCategory.id == category_id).first()
@@ -190,7 +190,7 @@ def list_references(
     category_id: Optional[int] = None,
     is_active: Optional[bool] = None,
     search: Optional[str] = None,
-    current_employee: Employee = Depends(require_admin),
+    current_employee: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     question_service.ensure_default_categories(db)
@@ -213,7 +213,7 @@ def list_references(
 @router.post("/references", response_model=QuestionReferenceResponse)
 def create_reference(
     payload: QuestionReferenceCreate,
-    current_employee: Employee = Depends(require_admin),
+    current_employee: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     cat = db.query(QuestionCategory).filter(QuestionCategory.id == payload.category_id).first()
@@ -277,7 +277,7 @@ def create_reference(
 def update_reference(
     ref_id: int,
     payload: QuestionReferenceUpdate,
-    current_employee: Employee = Depends(require_admin),
+    current_employee: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     ref = db.query(QuestionReference).filter(QuestionReference.id == ref_id).first()
@@ -337,7 +337,7 @@ def update_reference(
 @router.delete("/references/{ref_id}")
 def delete_reference(
     ref_id: int,
-    current_employee: Employee = Depends(require_admin),
+    current_employee: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     ref = db.query(QuestionReference).filter(QuestionReference.id == ref_id).first()
@@ -353,7 +353,7 @@ def delete_reference(
 async def preview_question_upload(
     category_id: int = Form(...),
     file: UploadFile = File(...),
-    current_employee: Employee = Depends(require_admin),
+    current_employee: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     cat = db.query(QuestionCategory).filter(QuestionCategory.id == category_id).first()
@@ -407,7 +407,7 @@ async def preview_question_upload(
 async def upload_questions_file(
     category_id: int = Form(...),
     file: UploadFile = File(...),
-    current_employee: Employee = Depends(require_admin),
+    current_employee: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     cat = db.query(QuestionCategory).filter(QuestionCategory.id == category_id).first()
@@ -494,7 +494,7 @@ async def upload_questions_file(
 @router.get("/upload/batches", response_model=List[QuestionUploadBatchResponse])
 def list_upload_batches(
     limit: int = 30,
-    current_employee: Employee = Depends(require_admin),
+    current_employee: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     batches = (
@@ -524,7 +524,7 @@ def list_upload_batches(
 @router.post("/preview-generate")
 async def preview_contextual_generation(
     payload: QuestionGeneratePreviewRequest,
-    current_employee: Employee = Depends(require_admin),
+    current_employee: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     """Tests AI indirect contextual question generation without exposing raw HR reference text verbatim."""
@@ -557,7 +557,7 @@ async def preview_contextual_generation(
 
 @router.get("/analytics", response_model=QuestionAnalyticsResponse)
 def get_question_analytics(
-    current_employee: Employee = Depends(require_admin),
+    current_employee: Employee = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
     """

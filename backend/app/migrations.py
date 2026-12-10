@@ -23,6 +23,11 @@ def run_migrations(engine: Engine) -> None:
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_conv_emp_updated ON conversations (employee_id, updated_at)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_msg_conv_created ON messages (conversation_id, created_at)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_sent_emp_created ON sentiment_predictions (employee_id, created_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_emp_sess_emp_revoked_exp ON employee_sessions (employee_id, is_revoked, expires_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_req_log_reqid_created ON api_request_logs (request_id, created_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_req_log_user_created ON api_request_logs (user_id, created_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_act_log_user_created ON employee_activity_logs (user_id, created_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_err_log_cat_status_created ON system_error_logs (error_category, status, created_at)"))
             conn.execute(text("UPDATE companion_profiles SET ai_provider = 'custom' WHERE lower(coalesce(ai_provider, '')) = 'groq'"))
             conn.execute(text("UPDATE companion_profiles SET ai_model = 'gemma3:1b' WHERE lower(coalesce(ai_model, '')) LIKE 'llama%' OR lower(coalesce(ai_model, '')) LIKE 'qwen%'"))
         return
@@ -176,7 +181,40 @@ def run_migrations(engine: Engine) -> None:
             logger.info("Applied database migration v7: overtime_management_production_v9")
 
         if 8 not in applied:
-            # v8: Migrate legacy groq profiles to custom gemma3:1b & add chat/sentiment scaling indexes
+            # v8: HR role, structured login/logout session telemetry & 600-employee scaling indexes
+            _add_column_if_missing(conn, "employee_sessions", "session_uuid", "VARCHAR(64)")
+            _add_column_if_missing(conn, "employee_sessions", "ip_address", "VARCHAR(64)")
+            _add_column_if_missing(conn, "employee_sessions", "user_agent", "VARCHAR(500)")
+            _add_column_if_missing(conn, "employee_sessions", "last_seen_at", "DATETIME")
+            _add_column_if_missing(conn, "employee_sessions", "logout_at", "DATETIME")
+            _add_column_if_missing(conn, "employee_sessions", "logout_reason", "VARCHAR(64)")
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_emp_sess_uuid ON employee_sessions (session_uuid)"
+                )
+            )
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_employees_role ON employees (role)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_employees_department ON employees (department)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_employees_att_status ON employees (attendance_status)"))
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_login_act_emp_time ON login_activity_logs (employee_id, created_at)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_login_act_event_time ON login_activity_logs (event_type, created_at)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO schema_migrations (version, name) VALUES (8, 'rbac_hr_session_activity_scale_v10')"
+                )
+            )
+            logger.info("Applied database migration v8: rbac_hr_session_activity_scale_v10")
+
+        if 9 not in applied:
+            # v9: Migrate legacy groq profiles to custom gemma3:1b & add chat/sentiment scaling indexes
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_conv_emp_updated ON conversations (employee_id, updated_at)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_msg_conv_created ON messages (conversation_id, created_at)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_sent_emp_created ON sentiment_predictions (employee_id, created_at)"))
@@ -184,7 +222,38 @@ def run_migrations(engine: Engine) -> None:
             conn.execute(text("UPDATE companion_profiles SET ai_model = 'gemma3:1b' WHERE lower(coalesce(ai_model, '')) LIKE 'llama%' OR lower(coalesce(ai_model, '')) LIKE 'qwen%'"))
             conn.execute(
                 text(
-                    "INSERT INTO schema_migrations (version, name) VALUES (8, 'custom_ai_provider_migration_v10')"
+                    "INSERT INTO schema_migrations (version, name) VALUES (9, 'custom_ai_provider_migration_v10')"
                 )
             )
-            logger.info("Applied database migration v8: custom_ai_provider_migration_v10")
+            logger.info("Applied database migration v9: custom_ai_provider_migration_v10")
+
+        if 10 not in applied:
+            # v10: Universal AI Model Management & Execution Platform indexes
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_ai_models_status_task ON ai_models (status, pipeline_task)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_dl_jobs_status_created ON model_download_jobs (status, created_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_rt_sess_model_status ON model_runtime_sessions (model_id, status)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_inf_rec_model_created ON model_inference_records (model_id, created_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_inf_rec_task_status ON model_inference_records (task, status)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_emp_sess_emp_revoked_exp ON employee_sessions (employee_id, is_revoked, expires_at)"))
+            conn.execute(
+                text(
+                    "INSERT INTO schema_migrations (version, name) VALUES (10, 'universal_ai_model_platform_v11')"
+                )
+            )
+            logger.info("Applied database migration v10: universal_ai_model_platform_v11")
+
+        if 11 not in applied:
+            # v11: Centralized Packet Data, Request Logging, Activity Tracking & Session Indexes
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_emp_sess_emp_revoked_exp ON employee_sessions (employee_id, is_revoked, expires_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_req_log_reqid_created ON api_request_logs (request_id, created_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_req_log_user_created ON api_request_logs (user_id, created_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_req_log_module_status_created ON api_request_logs (module_name, status_code, created_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_act_log_user_created ON employee_activity_logs (user_id, created_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_act_log_type_created ON employee_activity_logs (activity_type, created_at)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_err_log_cat_status_created ON system_error_logs (error_category, status, created_at)"))
+            conn.execute(
+                text(
+                    "INSERT INTO schema_migrations (version, name) VALUES (11, 'packet_logging_activity_sessions_v12')"
+                )
+            )
+            logger.info("Applied database migration v11: packet_logging_activity_sessions_v12")

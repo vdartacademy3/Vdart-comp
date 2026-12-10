@@ -239,6 +239,30 @@ class CentralizedAIProvider:
             self._structured_cache.popitem(last=False)
         return structured
 
+    def run_managed_model_inference(
+        self,
+        *,
+        task: str,
+        text: Optional[str] = None,
+        texts: Optional[List[str]] = None,
+        model_id: Optional[int] = None,
+        repo_id: Optional[str] = None,
+        parameters: Optional[Dict[str, Any]] = None,
+        caller_module: str = "centralized_ai_provider",
+    ) -> Dict[str, Any]:
+        """Delegate inference cleanly to the centralized UniversalAIService without direct PyTorch/HF coupling."""
+        from ..ai_platform.universal_ai_service import universal_ai_service
+
+        return universal_ai_service.run_inference(
+            task=task,
+            text=text,
+            texts=texts,
+            model_id=model_id,
+            repo_id=repo_id,
+            parameters=parameters,
+            caller_module=caller_module,
+        )
+
     def _fallback_reply(self, lang: str, emotion: str, context_category: str) -> str:
         if lang == "ta":
             if context_category in ["workload", "stress"] or emotion in ["stressed", "tired"]:

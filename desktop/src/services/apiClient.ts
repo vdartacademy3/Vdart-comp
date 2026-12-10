@@ -7,14 +7,15 @@ function normalizeApiBase(raw: string): string {
   return clean.endsWith('/api') ? clean : `${clean}/api`;
 }
 
+const ENV: Record<string, any> = (import.meta as any).env || {};
 const CONFIGURED_URL = normalizeApiBase(
-  (import.meta.env.VCAMP_API_BASE_URL as string | undefined) ||
-    import.meta.env.VITE_API_BASE_URL ||
-    import.meta.env.VITE_BACKEND_URL ||
+  (ENV.VCAMP_API_BASE_URL as string | undefined) ||
+    ENV.VITE_API_BASE_URL ||
+    ENV.VITE_BACKEND_URL ||
     ''
 );
 const DEFAULT_BACKEND_URL =
-  CONFIGURED_URL || (import.meta.env.PROD ? '' : 'http://127.0.0.1:8000/api');
+  CONFIGURED_URL || (ENV.PROD ? '' : 'http://127.0.0.1:8000/api');
 
 const BACKEND_URL_KEY = 'vcamp_backend_url';
 const TOKEN_KEY = 'vcamp_auth_token';
@@ -81,6 +82,7 @@ class ApiClient {
   public async request<T = any>(endpoint: string, options: RequestInit = {}): Promise<T> {
     const headers: Record<string, string> = {
       ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      'X-VCamp-Client': 'desktop',
       ...((options.headers as Record<string, string>) || {}),
     };
 

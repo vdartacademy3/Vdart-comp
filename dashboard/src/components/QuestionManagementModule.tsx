@@ -106,7 +106,10 @@ interface QuestionAnalytics {
 
 export const QuestionManagementModule: React.FC = () => {
   const { employee } = useAuthStore();
-  const isAdmin = employee?.role === 'ADMIN' || employee?.role === 'SUPER_ADMIN';
+  const isAdmin =
+    employee?.role === 'HR' ||
+    employee?.role === 'ADMIN' ||
+    employee?.role === 'SUPER_ADMIN';
 
   const [categories, setCategories] = useState<QuestionCategory[]>([]);
   const [references, setReferences] = useState<QuestionReference[]>([]);

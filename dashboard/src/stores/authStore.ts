@@ -7,7 +7,9 @@ export interface EmployeeUser {
   email: string;
   username: string;
   full_name: string;
-  role: 'SUPER_ADMIN' | 'ADMIN' | 'EMPLOYEE';
+  role: 'SUPER_ADMIN' | 'ADMIN' | 'HR' | 'EMPLOYEE';
+  dashboard_target?: 'admin' | 'hr' | 'employee';
+  session_uuid?: string | null;
   department: string;
   team?: string | null;
   project?: string | null;
@@ -20,7 +22,7 @@ interface AuthStore {
   isLoading: boolean;
   error: string | null;
 
-  login: (loginStr: string, password: string) => Promise<boolean>;
+  login: (loginStr: string, password: string, expectedRole?: 'admin' | 'hr' | 'employee') => Promise<boolean>;
   logout: () => Promise<void>;
   checkAuth: () => Promise<boolean>;
   clearError: () => void;
@@ -33,10 +35,14 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   isLoading: false,
   error: null,
 
-  login: async (loginStr, password) => {
+  login: async (loginStr, password, expectedRole) => {
     set({ isLoading: true, error: null });
     try {
-      const data = await apiClient.post('/auth/login', { login: loginStr, password });
+      const payload: Record<string, string> = { login: loginStr, password };
+      if (expectedRole) {
+        payload.expected_role = expectedRole;
+      }
+      const data = await apiClient.post('/auth/login', payload);
       apiClient.setToken(data.access_token);
       const user: EmployeeUser = {
         id: data.employee_id,
@@ -45,6 +51,8 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
         username: data.username,
         full_name: data.full_name,
         role: data.role,
+        dashboard_target: data.dashboard_target,
+        session_uuid: data.session_uuid,
         department: data.department,
         team: data.team,
         project: data.project,
@@ -68,6 +76,9 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       await apiClient.post('/auth/logout');
     } catch {}
     apiClient.setToken(null);
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.replaceState(null, '', '/');
+    }
     set({
       isAuthenticated: false,
       employee: null,
@@ -92,6 +103,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
         username: me.username,
         full_name: me.full_name,
         role: me.role,
+        dashboard_target: me.dashboard_target,
         department: me.department,
         team: me.team,
         project: me.project,

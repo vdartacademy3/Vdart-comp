@@ -109,12 +109,35 @@ class Settings(BaseModel):
     LOG_DIR: Path = DATA_DIR / "logs"
     BACKUP_DIR: Path = DATA_DIR / "backups"
     UPLOAD_DIR: Path = DATA_DIR / "uploads" / "companion_models"
+    AI_STORAGE_DIR: Path = Path(
+        os.getenv("VCAMP_AI_STORAGE_DIR", "").strip() or str(DATA_DIR / "ai_models")
+    )
     MAX_UPLOAD_SIZE_BYTES: int = 50 * 1024 * 1024  # 50MB
+
+    # Universal AI Model Platform Defaults & Resource Guardrails
+    HF_TOKEN: str = os.getenv("HF_TOKEN", os.getenv("HUGGINGFACE_HUB_TOKEN", "")).strip()
+    AI_MAX_MEMORY_RATIO: float = float(os.getenv("VCAMP_AI_MAX_MEMORY_RATIO", "0.95"))
+    AI_MIN_FREE_RAM_MB: int = int(os.getenv("VCAMP_AI_MIN_FREE_RAM_MB", "256"))
+    AI_MAX_LOADED_MODELS: int = int(os.getenv("VCAMP_AI_MAX_LOADED_MODELS", "3"))
+    AI_MAX_CONCURRENT_DOWNLOADS: int = int(os.getenv("VCAMP_AI_MAX_CONCURRENT_DOWNLOADS", "2"))
+    AI_MAX_INFERENCE_CONCURRENCY: int = int(os.getenv("VCAMP_AI_MAX_INFERENCE_CONCURRENCY", "4"))
+    AI_INFERENCE_TIMEOUT_SEC: float = float(os.getenv("VCAMP_AI_INFERENCE_TIMEOUT_SEC", "60"))
+    AI_ALLOW_TRUST_REMOTE_CODE: bool = os.getenv("VCAMP_AI_ALLOW_TRUST_REMOTE_CODE", "0") == "1"
 
     # Security & JWT (never hardcoded in source)
     JWT_SECRET_KEY: str = os.getenv("JWT_SECRET", "").strip() or _load_or_create_jwt_secret()
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("VCAMP_SESSION_EXPIRE_MINUTES", str(60 * 24)))
+
+    # Session Management, Packet Data Logging & Retention Policies
+    SESSION_MAX_CONCURRENT_PER_USER: int = int(os.getenv("VCAMP_SESSION_MAX_CONCURRENT", "10"))
+    SESSION_ACTIVITY_UPDATE_INTERVAL_SEC: int = int(os.getenv("VCAMP_SESSION_ACTIVITY_INTERVAL_SEC", "60"))
+    LOG_QUEUE_ENABLED: bool = os.getenv("VCAMP_LOG_QUEUE_ENABLED", "1") != "0"
+    LOG_JSON_ENABLED: bool = os.getenv("VCAMP_LOG_JSON_ENABLED", "1") != "0"
+    LOG_RETENTION_DAYS: int = int(os.getenv("VCAMP_LOG_RETENTION_DAYS", "90"))
+    ERROR_LOG_RETENTION_DAYS: int = int(os.getenv("VCAMP_ERROR_LOG_RETENTION_DAYS", "180"))
+    SESSION_RETENTION_DAYS: int = int(os.getenv("VCAMP_SESSION_RETENTION_DAYS", "90"))
+    LOG_QUEUE_MAX_SIZE: int = int(os.getenv("VCAMP_LOG_QUEUE_MAX_SIZE", "10000"))
 
     # Database (PostgreSQL required in production; SQLite permitted only in development/tests)
     DATABASE_URL: str = _normalize_database_url(
@@ -160,8 +183,14 @@ class Settings(BaseModel):
     SENTIMENT_MODEL_VERSION: str = "vcamp-multilingual-v3.0"
     HR_MIN_AGGREGATION_THRESHOLD: int = int(os.getenv("VCAMP_HR_MIN_GROUP_SIZE", "3"))
 
-    # Demo Seeding (disabled by default unless explicitly enabled for local testing)
-    ENABLE_DEMO_ACCOUNTS: bool = os.getenv("VCAMP_ENABLE_DEMO_ACCOUNTS", "0") == "1"
+    # Demo / Default Role Seeding (enabled by default in development; override via VCAMP_ENABLE_DEMO_ACCOUNTS=0|1)
+    ENABLE_DEMO_ACCOUNTS: bool = (
+        os.getenv(
+            "VCAMP_ENABLE_DEMO_ACCOUNTS",
+            "0" if os.getenv("VCAMP_ENV", "development").strip().lower() == "production" else "1",
+        )
+        == "1"
+    )
 
     # Explicit CORS Origins (env-configurable, no wildcard when credentials are enabled)
     CORS_ORIGINS: list[str] = _resolve_cors_origins(

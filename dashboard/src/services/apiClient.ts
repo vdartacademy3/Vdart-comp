@@ -42,6 +42,7 @@ class DashboardApiClient {
     const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
     const headers: Record<string, string> = {
       ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+      'X-VCamp-Client': 'dashboard',
       ...(options.headers as Record<string, string> || {}),
     };
 
@@ -57,7 +58,10 @@ class DashboardApiClient {
         ...options,
         headers,
       });
-    } catch {
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || options.signal?.aborted) {
+        throw err;
+      }
       throw new Error('Unable to reach the VCamp backend server. Please check your network connection.');
     }
 
@@ -90,8 +94,8 @@ class DashboardApiClient {
     return response.json();
   }
 
-  public get<T = any>(endpoint: string) {
-    return this.request<T>(endpoint, { method: 'GET' });
+  public get<T = any>(endpoint: string, signal?: AbortSignal) {
+    return this.request<T>(endpoint, { method: 'GET', signal });
   }
 
   public post<T = any>(endpoint: string, data?: any) {

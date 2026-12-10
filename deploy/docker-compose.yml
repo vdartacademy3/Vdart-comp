@@ -1,0 +1,95 @@
+# ==============================================================================
+# VCamp Enterprise — Horizontally Scaled Stack for 600+ Concurrent Employees
+# Nginx (least_conn LB) -> 3x FastAPI/Gunicorn Replicas -> PostgreSQL + Redis
+# ==============================================================================
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: vcamp
+      POSTGRES_USER: vcamp_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vcamp_strong_dev_password}
+    volumes:
+      - vcamp_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vcamp_user -d vcamp"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api-1: &api_base
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      VCAMP_ENV: production
+      VCAMP_DEBUG: "0"
+      VCAMP_ENABLE_DEMO_ACCOUNTS: ${VCAMP_ENABLE_DEMO_ACCOUNTS:-0}
+      DATABASE_URL: postgresql+psycopg://vcamp_user:${POSTGRES_PASSWORD:-vcamp_strong_dev_password}@postgres:5432/vcamp
+      REDIS_URL: redis://redis:6379/0
+      VCAMP_JWT_SECRET: ${VCAMP_JWT_SECRET:-replace_with_at_least_48_random_production_characters_here}
+      VCAMP_CORS_ORIGINS: ${VCAMP_CORS_ORIGINS:-http://localhost,http://127.0.0.1}
+      VCAMP_DATA_DIR: /var/lib/vcamp/data
+      WEB_CONCURRENCY: "2"
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+    volumes:
+      - vcamp_app_data:/var/lib/vcamp/data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/system/health')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  api-2:
+    <<: *api_base
+
+  api-3:
+    <<: *api_base
+
+  dashboard:
+    build:
+      context: ..
+      dockerfile: dashboard/Dockerfile
+      args:
+        VITE_API_BASE_URL: /api
+        VITE_BACKEND_URL: /api
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      - api-1
+      - api-2
+      - api-3
+      - dashboard
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/nginx-health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  vcamp_pg_data:
+  vcamp_app_data:

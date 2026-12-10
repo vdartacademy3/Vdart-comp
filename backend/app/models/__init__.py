@@ -1,4 +1,4 @@
-from .user import Employee, EmployeeRole, EmployeeSession, AuditLog
+from .user import Employee, EmployeeRole, EmployeeSession, LoginActivityLog, AuditLog
 from .companion import CompanionProfile, CompanionModelAsset
 from .conversation import Conversation, Message, UserMemory
 from .sentiment import SentimentPrediction, QuestionInteraction, ModelEvaluationRecord
@@ -24,11 +24,28 @@ from .attendance import (
     OvertimeRecord,
     OvertimeApproval,
 )
+from .ai_platform import (
+    AIModel,
+    AIModelVersion,
+    ModelDownloadJob,
+    ModelConfiguration,
+    ModelRuntimeSession,
+    ModelInferenceRecord,
+    ModelResourceSnapshot,
+    AIPlatformSetting,
+    AIPlaygroundTestCase,
+)
+from .telemetry import (
+    APIRequestLog,
+    EmployeeActivityLog,
+    SystemErrorLog,
+)
 
 __all__ = [
     "Employee",
     "EmployeeRole",
     "EmployeeSession",
+    "LoginActivityLog",
     "AuditLog",
     "CompanionProfile",
     "CompanionModelAsset",
@@ -56,4 +73,16 @@ __all__ = [
     "OvertimePolicy",
     "OvertimeRecord",
     "OvertimeApproval",
+    "AIModel",
+    "AIModelVersion",
+    "ModelDownloadJob",
+    "ModelConfiguration",
+    "ModelRuntimeSession",
+    "ModelInferenceRecord",
+    "ModelResourceSnapshot",
+    "AIPlatformSetting",
+    "AIPlaygroundTestCase",
+    "APIRequestLog",
+    "EmployeeActivityLog",
+    "SystemErrorLog",
 ]

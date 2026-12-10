@@ -1,0 +1,49 @@
+{
+  "repo_id": "hf-tiny-model-private/tiny-random-DistilBertForSequenceClassification",
+  "revision": "main",
+  "commit_hash": "72e624b3a0f4a6236d5225534083391890df099a",
+  "bundle_sha256": "f2e1f0c1cdc1e7e57fce6e099c121434a5dcdb7209e624376a2fede783018e67",
+  "files": [
+    {
+      "filename": ".gitattributes",
+      "size_bytes": 1477,
+      "sha256": "db7c0371f46f0840b8f25794c1e3321c9b5820a8cb6ba9694a46fc64b8fae5a6"
+    },
+    {
+      "filename": "config.json",
+      "size_bytes": 601,
+      "sha256": "04a81fc395f075c136c07506dc22302e8a001f106f6472a81694be66b722e835"
+    },
+    {
+      "filename": "pytorch_model.bin",
+      "size_bytes": 378297,
+      "sha256": "133bdfe4bd42e03dd2bbf1934f26e88c8740ad24b5f85d342f3293db1ed47c74"
+    },
+    {
+      "filename": "special_tokens_map.json",
+      "size_bytes": 125,
+      "sha256": "b6d346be366a7d1d48332dbc9fdf3bf8960b5d879522b7799ddba59e76237ee3"
+    },
+    {
+      "filename": "tf_model.h5",
+      "size_bytes": 463700,
+      "sha256": "f813e2693eb716e3cbe3c104e76a6f9708346b09cb7c44e890018822c28b7fe3"
+    },
+    {
+      "filename": "tokenizer.json",
+      "size_bytes": 23061,
+      "sha256": "bedf575039f0d6a6b6c6e4bf4dfbb0240edb02cf60b1f76782f7bf937edfdc19"
+    },
+    {
+      "filename": "tokenizer_config.json",
+      "size_bytes": 407,
+      "sha256": "954b98584e70d80840cb7f7b7500b85cfc113bc9c5843d2cf6d657e0442da026"
+    },
+    {
+      "filename": "vocab.txt",
+      "size_bytes": 4679,
+      "sha256": "6b1e587441d756e16e596c7e3aa28600743e9870972e3b287afd263d9d0d135d"
+    }
+  ],
+  "installed_at": "2026-12-08T11:45:55.114086"
+}

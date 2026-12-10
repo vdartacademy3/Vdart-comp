@@ -23,7 +23,8 @@ interface EmployeeRecord {
   email: string;
   username: string;
   full_name: string;
-  role: 'SUPER_ADMIN' | 'ADMIN' | 'EMPLOYEE';
+  role: 'SUPER_ADMIN' | 'ADMIN' | 'HR' | 'EMPLOYEE';
+  department?: string | null;
   team?: string | null;
   project?: string | null;
   attendance_status?: string | null;
@@ -50,13 +51,21 @@ function formatLastActivity(iso?: string | null): string {
 
 export const EmployeeManagementModule: React.FC = () => {
   const { employee: currentUser } = useAuthStore();
-  const isAdmin = currentUser?.role === 'ADMIN' || currentUser?.role === 'SUPER_ADMIN';
+  const isAdminOnly = currentUser?.role === 'ADMIN' || currentUser?.role === 'SUPER_ADMIN';
+  const isAdmin =
+    currentUser?.role === 'HR' ||
+    currentUser?.role === 'ADMIN' ||
+    currentUser?.role === 'SUPER_ADMIN';
 
   const [employees, setEmployees] = useState<EmployeeRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [departmentFilter, setDepartmentFilter] = useState<string>('all');
+  const [teamFilter, setTeamFilter] = useState<string>('all');
+  const [projectFilter, setProjectFilter] = useState<string>('all');
+  const [roleFilter, setRoleFilter] = useState<string>('all');
   const [attendanceFilter, setAttendanceFilter] = useState<string>('all');
 
   const [showAddModal, setShowAddModal] = useState(false);
@@ -212,9 +221,26 @@ export const EmployeeManagementModule: React.FC = () => {
     );
   }
 
+  const departmentOptions = useMemo(
+    () => Array.from(new Set(employees.map((e) => e.department).filter(Boolean) as string[])).sort(),
+    [employees]
+  );
+  const teamOptions = useMemo(
+    () => Array.from(new Set(employees.map((e) => e.team).filter(Boolean) as string[])).sort(),
+    [employees]
+  );
+  const projectOptions = useMemo(
+    () => Array.from(new Set(employees.map((e) => e.project).filter(Boolean) as string[])).sort(),
+    [employees]
+  );
+
   const filteredEmployees = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
     return employees.filter((e) => {
+      if (departmentFilter !== 'all' && (e.department || '') !== departmentFilter) return false;
+      if (teamFilter !== 'all' && (e.team || '') !== teamFilter) return false;
+      if (projectFilter !== 'all' && (e.project || '') !== projectFilter) return false;
+      if (roleFilter !== 'all' && e.role !== roleFilter) return false;
       const matchesAttendance =
         attendanceFilter === 'all' ||
         (e.attendance_status || '').toLowerCase() === attendanceFilter.toLowerCase();
@@ -225,12 +251,13 @@ export const EmployeeManagementModule: React.FC = () => {
         e.email?.toLowerCase().includes(term) ||
         e.username?.toLowerCase().includes(term) ||
         (e.employee_code || '').toLowerCase().includes(term) ||
+        (e.department || '').toLowerCase().includes(term) ||
         (e.team || '').toLowerCase().includes(term) ||
         (e.project || '').toLowerCase().includes(term) ||
         (e.attendance_status || '').toLowerCase().includes(term)
       );
     });
-  }, [employees, attendanceFilter, searchTerm]);
+  }, [employees, departmentFilter, teamFilter, projectFilter, roleFilter, attendanceFilter, searchTerm]);
 
   const attendanceBadgeClass = (status?: string | null) => {
     const s = (status || '').toLowerCase();
@@ -284,17 +311,66 @@ export const EmployeeManagementModule: React.FC = () => {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative flex-1 min-w-[240px]">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="relative flex-1 min-w-[220px]">
           <Search className="w-4 h-4 text-[#64748B] absolute left-3.5 top-3" />
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search by Employee ID, name, team, project, or email..."
+            placeholder="Search by Employee ID, name, dept, team, project, or email..."
             className="w-full pl-10 pr-4 py-2.5 rounded-lg bg-white border border-slate-200 focus:border-[#1769D2] text-xs text-[#172B4D] placeholder-slate-400 outline-none shadow-sm"
           />
         </div>
+
+        <select
+          value={departmentFilter}
+          onChange={(e) => setDepartmentFilter(e.target.value)}
+          aria-label="Filter by Department"
+          className="px-3 py-2.5 rounded-lg bg-white border border-slate-200 focus:border-[#1769D2] text-xs text-[#172B4D] outline-none shadow-sm"
+        >
+          <option value="all">All Departments</option>
+          {departmentOptions.map((opt) => (
+            <option key={opt} value={opt}>{opt}</option>
+          ))}
+        </select>
+
+        <select
+          value={teamFilter}
+          onChange={(e) => setTeamFilter(e.target.value)}
+          aria-label="Filter by Team"
+          className="px-3 py-2.5 rounded-lg bg-white border border-slate-200 focus:border-[#1769D2] text-xs text-[#172B4D] outline-none shadow-sm"
+        >
+          <option value="all">All Teams</option>
+          {teamOptions.map((opt) => (
+            <option key={opt} value={opt}>{opt}</option>
+          ))}
+        </select>
+
+        <select
+          value={projectFilter}
+          onChange={(e) => setProjectFilter(e.target.value)}
+          aria-label="Filter by Project"
+          className="px-3 py-2.5 rounded-lg bg-white border border-slate-200 focus:border-[#1769D2] text-xs text-[#172B4D] outline-none shadow-sm"
+        >
+          <option value="all">All Projects</option>
+          {projectOptions.map((opt) => (
+            <option key={opt} value={opt}>{opt}</option>
+          ))}
+        </select>
+
+        <select
+          value={roleFilter}
+          onChange={(e) => setRoleFilter(e.target.value)}
+          aria-label="Filter by Role"
+          className="px-3 py-2.5 rounded-lg bg-white border border-slate-200 focus:border-[#1769D2] text-xs text-[#172B4D] outline-none shadow-sm"
+        >
+          <option value="all">All Roles</option>
+          <option value="EMPLOYEE">EMPLOYEE</option>
+          <option value="HR">HR</option>
+          <option value="ADMIN">ADMIN</option>
+          <option value="SUPER_ADMIN">SUPER_ADMIN</option>
+        </select>
 
         <select
           value={attendanceFilter}
@@ -309,6 +385,10 @@ export const EmployeeManagementModule: React.FC = () => {
             </option>
           ))}
         </select>
+
+        <span className="text-[11px] text-[#64748B] font-medium px-2">
+          Showing {filteredEmployees.length} of {employees.length}
+        </span>
       </div>
 
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-sm">
@@ -337,6 +417,8 @@ export const EmployeeManagementModule: React.FC = () => {
                             ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
                             : emp.role === 'ADMIN'
                             ? 'bg-[#EAF3FF] text-[#1769D2] border-[#1769D2]/20'
+                            : emp.role === 'HR'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                             : 'bg-slate-100 text-[#64748B] border-slate-200'
                         }`}
                       >
@@ -549,9 +631,14 @@ export const EmployeeManagementModule: React.FC = () => {
                   onChange={(e) => setNewForm({ ...newForm, role: e.target.value })}
                   className="w-full p-2 rounded-lg bg-white border border-slate-300 text-xs text-[#172B4D] outline-none focus:border-[#1769D2]"
                 >
-                  <option value="EMPLOYEE">Employee (Personal Companion & Privacy)</option>
-                  <option value="ADMIN">Administrator (HR Directory & Question Management)</option>
-                  <option value="SUPER_ADMIN">Super Admin (Full Control)</option>
+                  <option value="EMPLOYEE">Employee (Companion Character &amp; Login/Logout)</option>
+                  {isAdminOnly && (
+                    <>
+                      <option value="HR">HR Manager (Attendance, Wellbeing, Filters &amp; Teams)</option>
+                      <option value="ADMIN">Administrator (System Ops, Telemetry &amp; Security)</option>
+                      <option value="SUPER_ADMIN">Super Admin (Full Control)</option>
+                    </>
+                  )}
                 </select>
               </div>
 
