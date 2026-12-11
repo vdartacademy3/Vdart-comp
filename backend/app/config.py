@@ -129,6 +129,7 @@ class Settings(BaseModel):
     LOG_DIR: Path = DATA_DIR / "logs"
     BACKUP_DIR: Path = DATA_DIR / "backups"
     UPLOAD_DIR: Path = DATA_DIR / "uploads" / "companion_models"
+    OBJECT_STORAGE_PUBLIC_BASE_URL: str = os.getenv("OBJECT_STORAGE_PUBLIC_BASE_URL", "").strip().rstrip("/")
     MAX_UPLOAD_SIZE_BYTES: int = 50 * 1024 * 1024  # 50MB
 
     # Security & JWT (never hardcoded in source)
@@ -136,7 +137,7 @@ class Settings(BaseModel):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours
 
-    # Database (PostgreSQL required in production; SQLite permitted only in development/tests)
+    # Database (Neon/managed PostgreSQL required in production; SQLite permitted only in development/tests)
     DATABASE_URL: str = _normalize_database_url(
         os.getenv(
             "DATABASE_URL",
@@ -144,14 +145,18 @@ class Settings(BaseModel):
         )
     )
 
-    # Custom AI Model Server Configuration (never hardcode keys)
+    # Self-Hosted Gemma AI Model Server Configuration (never hardcode keys)
     AI_PROVIDER: str = (
         "offline"
         if os.getenv("AI_PROVIDER", os.getenv("VCAMP_AI_PROVIDER", "custom")).strip().lower() == "offline"
         else "custom"
     )
-    CUSTOM_AI_BASE_URL: str = os.getenv("CUSTOM_AI_BASE_URL", "http://54.253.20.59:8000").strip().rstrip("/")
-    CUSTOM_AI_API_KEY: str = os.getenv("CUSTOM_AI_API_KEY", "").strip()
+    GEMMA_API_URL: str = (
+        os.getenv("GEMMA_API_URL") or os.getenv("CUSTOM_AI_BASE_URL") or "http://54.253.20.59:8000"
+    ).strip().rstrip("/")
+    GEMMA_API_KEY: str = (os.getenv("GEMMA_API_KEY") or os.getenv("CUSTOM_AI_API_KEY") or "").strip()
+    CUSTOM_AI_BASE_URL: str = GEMMA_API_URL
+    CUSTOM_AI_API_KEY: str = GEMMA_API_KEY
     CUSTOM_AI_MODEL: str = os.getenv("CUSTOM_AI_MODEL", "gemma3:1b").strip()
     CUSTOM_AI_CONNECT_TIMEOUT: float = float(os.getenv("CUSTOM_AI_CONNECT_TIMEOUT", "10"))
     CUSTOM_AI_TIMEOUT: float = float(os.getenv("CUSTOM_AI_TIMEOUT", "60"))

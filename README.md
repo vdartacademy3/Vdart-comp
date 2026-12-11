@@ -174,12 +174,13 @@ Copy [`.env.example`](.env.example) to `.env` for local development or configure
 | `DATABASE_URL` | PostgreSQL connection URL (`postgres://` / `postgresql://` normalized to `postgresql+psycopg://`) | `postgresql://USER:PASS@HOST:5432/vcamp?sslmode=require` |
 | `REDIS_URL` | Redis connection URL (`redis://` or `rediss://`) for distributed rate limiting | `redis://...` |
 | `VCAMP_JWT_SECRET` / `JWT_SECRET` | Cryptographically random JWT signing key (`>= 32` chars, recommend `48+`) | `secrets.token_urlsafe(48)` |
-| `FRONTEND_URL` | Exact HTTPS origin of deployed Netlify dashboard | `https://your-site.netlify.app` |
-| `VCAMP_CORS_ORIGINS` | Comma-separated allowed CORS origins | `https://your-site.netlify.app,app://vcamp,tauri://localhost,https://tauri.localhost` |
+| `FRONTEND_URL` | Exact HTTPS origin of deployed Vercel/Netlify dashboard | `https://your-site.vercel.app` |
+| `VCAMP_CORS_ORIGINS` | Comma-separated allowed CORS origins | `https://your-site.vercel.app,https://your-site.netlify.app,app://vcamp,tauri://localhost,https://tauri.localhost` |
 | `VCAMP_DATA_DIR` | Data directory for logs, uploads & backups (falls back to temp dir if unwritable) | `/tmp/vcamp_data` |
+| `OBJECT_STORAGE_PUBLIC_BASE_URL` | Optional public S3/R2/CDN prefix for uploaded 3D media URLs | *(empty → `/uploads`)* |
 | `AI_PROVIDER` | AI backend mode (`custom` or `offline`) | `custom` |
-| `CUSTOM_AI_BASE_URL` | Hosted Custom AI server base URL | `http://54.253.20.59:8000` |
-| `CUSTOM_AI_API_KEY` | Secret API key sent in `x-api-key` header | *(secret)* |
+| `GEMMA_API_URL` / `CUSTOM_AI_BASE_URL` | Hosted Gemma AI server base URL | `http://54.253.20.59:8000` |
+| `GEMMA_API_KEY` / `CUSTOM_AI_API_KEY` | Secret API key sent in `x-api-key` header | *(secret)* |
 | `CUSTOM_AI_MODEL` | Hosted model name | `gemma3:1b` |
 | `CUSTOM_AI_CONNECT_TIMEOUT` | Upstream connect timeout (seconds) | `10` |
 | `CUSTOM_AI_TIMEOUT` | Upstream read timeout (seconds) | `60` |
@@ -279,38 +280,50 @@ Build outputs are placed under `release/`:
 
 ---
 
-## Production Deployment (Netlify + Render)
+## Production Deployment (Vercel / Netlify + Render / AWS + Neon PostgreSQL)
 
 Frontend (`dashboard/`) and backend (`backend/`) deploy independently over HTTPS.
 
-### 1. Deploy Backend on Render
+### 1. Migrate Existing SQLite Data to Neon PostgreSQL (Recommended)
+1. Provision a Neon PostgreSQL database and obtain its SSL connection string (`postgresql://USER:PASS@ep-example.aws.neon.tech/vcamp?sslmode=require`).
+2. Apply Alembic migrations & copy any existing local SQLite employee/HR/attendance records non-destructively:
+   ```powershell
+   cd backend
+   set DATABASE_URL=postgresql://USER:PASS@ep-example.aws.neon.tech/vcamp?sslmode=require
+   alembic upgrade head
+   python scripts\migrate_sqlite_to_postgres.py --sqlite-path .\vcamp_enterprise.db
+   ```
+   *(Never deletes source SQLite data; verifies exact source vs target row counts and synchronizes PostgreSQL `SERIAL` sequences.)*
+
+### 2. Deploy Backend on Render (or AWS EC2 / ECS / App Runner)
 1. Push your repository to GitHub (`git push -u origin main`).
 2. In Render, create a **Web Service** (or use **New → Blueprint** with [`render.yaml`](render.yaml)):
    - **Root Directory**: `backend`
    - **Build Command**: `pip install -r requirements.txt`
    - **Start Command**: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
    - **Health Check Path**: `/health/ready`
-3. Add environment variables in Render Dashboard:
+   *(For AWS EC2 behind Nginx/Caddy TLS, run `uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2` behind HTTPS proxy forwarding `X-Forwarded-For` and `X-Forwarded-Proto`.)*
+3. Add environment variables in Render / AWS environment:
    - `ENVIRONMENT=production`, `VCAMP_ENV=production`, `VCAMP_DEBUG=0`, `VCAMP_ENABLE_DEMO_ACCOUNTS=0`
-   - `DATABASE_URL` = your existing production PostgreSQL URL (e.g. `postgresql://USER:PASSWORD@HOST:5432/vcamp?sslmode=require`)
+   - `DATABASE_URL` = your Neon PostgreSQL URL (`postgresql://...?sslmode=require`)
    - `REDIS_URL` = your Redis URL (`redis://...` or `rediss://...`)
-   - `CUSTOM_AI_BASE_URL=http://54.253.20.59:8000`, `CUSTOM_AI_API_KEY=<your-key>`, `CUSTOM_AI_MODEL=gemma3:1b`, `AI_PROVIDER=custom`
+   - `GEMMA_API_URL=http://54.253.20.59:8000` *(or your HTTPS TLS Gemma proxy URL)*, `GEMMA_API_KEY=<your-key>`, `CUSTOM_AI_MODEL=gemma3:1b`, `AI_PROVIDER=custom`
    - `VCAMP_JWT_SECRET` (48+ random chars)
-   - `FRONTEND_URL` and `VCAMP_CORS_ORIGINS` = `https://<your-site>.netlify.app`
+   - `FRONTEND_URL` and `VCAMP_CORS_ORIGINS` = `https://<your-site>.vercel.app`
    - Optional: `VCAMP_EXPOSE_DOCS=1` to expose `<BACKEND_URL>/api/docs`
 
-### 2. Deploy Frontend on Netlify
-1. Import the GitHub repository in Netlify (root [`netlify.toml`](netlify.toml) sets `base = "dashboard"`, `command = "npm run build"`, `publish = "dist"`, and SPA redirects; [`dashboard/public/_redirects`](dashboard/public/_redirects) acts as a fallback).
-2. Set Netlify **Site configuration → Environment variables**:
-   - `VITE_API_BASE_URL=https://<your-render-service>.onrender.com/api`
-   - `VITE_BACKEND_URL=https://<your-render-service>.onrender.com/api`
-3. Deploy the site (`Clear cache and deploy site` after setting env vars so Vite embeds the backend URL at build time).
-4. Copy the live `https://<your-site>.netlify.app` URL into Render's `FRONTEND_URL` and `VCAMP_CORS_ORIGINS` env vars and restart/redeploy Render.
+### 3. Deploy Frontend on Vercel (or Netlify)
+1. Import the GitHub repository in **Vercel** (root [`vercel.json`](vercel.json) configures `dashboard/` build, `dashboard/dist` output, `/assets/*` immutable caching, security headers, and SPA `/* -> /index.html` rewrites; [`dashboard/vercel.json`](dashboard/vercel.json) works if Vercel Root Directory is set to `dashboard`). *(For Netlify, root [`netlify.toml`](netlify.toml) & [`dashboard/public/_redirects`](dashboard/public/_redirects) are included.)*
+2. Set Vercel **Project Settings → Environment Variables**:
+   - `VITE_API_BASE_URL=https://<your-backend-domain>/api`
+   - `VITE_BACKEND_URL=https://<your-backend-domain>/api`
+3. Trigger a production deployment (rebuild after setting env vars so Vite bakes `VITE_API_BASE_URL` into `dashboard/dist/`).
+4. Set `FRONTEND_URL` and `VCAMP_CORS_ORIGINS` on your backend to your live `https://<your-site>.vercel.app` origin and restart/redeploy the backend.
 
-### 3. Post-Deploy Smoke Checks
-- `GET https://<your-render-service>.onrender.com/health` → `200 {"status": "ok", ...}`
-- `GET https://<your-render-service>.onrender.com/health/ready` → `200` with `database: "connected"`, `db_dialect: "postgresql"`, `rate_limiter.mode: "redis"`, `rate_limiter.redis_connected: true`
-- `GET https://<your-render-service>.onrender.com/health/ai` → `200` with `reachable: true` (requires hosted Custom AI server online)
+### 4. Post-Deploy Smoke Checks
+- `GET https://<your-backend-domain>/health` → `200 {"status": "ok", ...}`
+- `GET https://<your-backend-domain>/health/ready` → `200` with `database: "connected"`, `db_dialect: "postgresql"`, `rate_limiter.mode: "redis"`, `rate_limiter.redis_connected: true`
+- `GET https://<your-backend-domain>/health/ai` → `200` with `reachable: true` (requires hosted Gemma AI server online)
 
 ---
 

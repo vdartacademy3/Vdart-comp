@@ -15,13 +15,14 @@ if is_sqlite:
         echo=False,
     )
 else:
-    # Production PostgreSQL engine with managed connection pooling
+    # Production PostgreSQL (e.g. Neon PostgreSQL) with connection pooling & keepalive recycling
     engine = create_engine(
         settings.DATABASE_URL,
+        connect_args={"connect_timeout": 10},
         pool_size=25,
         max_overflow=50,
         pool_timeout=30,
-        pool_recycle=1800,
+        pool_recycle=300,
         pool_pre_ping=True,
         echo=False,
     )

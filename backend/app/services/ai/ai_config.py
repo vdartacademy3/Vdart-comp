@@ -42,10 +42,12 @@ class CustomAIConfig:
 
 
 def get_custom_ai_config() -> CustomAIConfig:
+    resolved_url = (settings.CUSTOM_AI_BASE_URL or settings.GEMMA_API_URL or "http://54.253.20.59:8000").strip().rstrip("/")
+    resolved_key = (settings.CUSTOM_AI_API_KEY or settings.GEMMA_API_KEY or "").strip()
     return CustomAIConfig(
         provider=(settings.AI_PROVIDER or "custom").strip().lower(),
-        base_url=(settings.CUSTOM_AI_BASE_URL or "http://54.253.20.59:8000").strip().rstrip("/"),
-        api_key=(settings.CUSTOM_AI_API_KEY or "").strip(),
+        base_url=resolved_url,
+        api_key=resolved_key,
         model=(settings.CUSTOM_AI_MODEL or "gemma3:1b").strip() or "gemma3:1b",
         connect_timeout_sec=max(1.0, float(settings.CUSTOM_AI_CONNECT_TIMEOUT)),
         read_timeout_sec=max(5.0, float(settings.CUSTOM_AI_TIMEOUT)),

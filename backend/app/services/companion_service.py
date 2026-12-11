@@ -81,11 +81,17 @@ class CompanionService:
             CompanionModelAsset.employee_id == employee.id
         ).update({"is_active": False})
 
-        # Save model record
+        # Store clean URL/object-storage reference in DB rather than raw host filesystem paths
+        public_prefix = (settings.OBJECT_STORAGE_PUBLIC_BASE_URL or "").strip().rstrip("/")
+        stored_uri = (
+            f"{public_prefix}/companion_models/emp_{employee.id}/{unique_name}"
+            if public_prefix
+            else f"/uploads/companion_models/emp_{employee.id}/{unique_name}"
+        )
         model_asset = CompanionModelAsset(
             employee_id=employee.id,
             model_name=safe_name,
-            file_path=str(target_path),
+            file_path=stored_uri,
             file_size_bytes=file_size,
             model_format=ext,
             is_active=True

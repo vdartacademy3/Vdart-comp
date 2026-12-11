@@ -26,6 +26,10 @@ services:
         value: /tmp/vcamp_data
       - key: AI_PROVIDER
         value: custom
+      - key: GEMMA_API_URL
+        value: http://54.253.20.59:8000
+      - key: GEMMA_API_KEY
+        sync: false
       - key: CUSTOM_AI_BASE_URL
         value: http://54.253.20.59:8000
       - key: CUSTOM_AI_API_KEY
