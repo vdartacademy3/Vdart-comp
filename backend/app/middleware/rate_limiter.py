@@ -65,7 +65,9 @@ def extract_verified_user_subject(request: Request) -> Optional[str]:
 
 
 def classify_rate_limit(method: str, path: str) -> Optional[RateLimitPolicy]:
-    """Map an HTTP method + path to its configured rate-limit policy (or None for health probes)."""
+    """Map an HTTP method + path to its configured rate-limit policy (or None for preflight/health/docs)."""
+    if method == "OPTIONS":
+        return None
     norm_path = path.rstrip("/") or "/"
     win = max(1, int(settings.RATE_LIMIT_WINDOW_SECONDS))
 

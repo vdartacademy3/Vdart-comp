@@ -93,19 +93,19 @@ def _normalize_database_url(raw_url: str) -> str:
 
 
 def _resolve_cors_origins(env: str) -> list[str]:
+    default_origins = (
+        "http://localhost:1420,http://127.0.0.1:1420,http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,https://vdart-comp-five.vercel.app,app://vcamp,tauri://localhost,http://tauri.localhost,https://tauri.localhost"
+        if env != "production"
+        else "https://vdart-comp-five.vercel.app,app://vcamp,tauri://localhost,https://tauri.localhost"
+    )
     origins = [
         o.strip().rstrip("/")
-        for o in os.getenv(
-            "VCAMP_CORS_ORIGINS",
-            "http://localhost:1420,http://127.0.0.1:1420,http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,app://vcamp,tauri://localhost,http://tauri.localhost,https://tauri.localhost"
-            if env != "production"
-            else "app://vcamp,tauri://localhost,https://tauri.localhost",
-        ).split(",")
+        for o in os.getenv("VCAMP_CORS_ORIGINS", default_origins).split(",")
         if o.strip()
     ]
-    frontend_url = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
-    if frontend_url and frontend_url not in origins:
-        origins.append(frontend_url)
+    for required in ("https://vdart-comp-five.vercel.app", os.getenv("FRONTEND_URL", "").strip().rstrip("/")):
+        if required and required not in origins:
+            origins.append(required)
     return origins
 
 

@@ -55,9 +55,9 @@ services:
       - key: VCAMP_JWT_SECRET
         generateValue: true
       - key: FRONTEND_URL
-        sync: false
+        value: https://vdart-comp-five.vercel.app
       - key: VCAMP_CORS_ORIGINS
-        sync: false
+        value: https://vdart-comp-five.vercel.app,app://vcamp,tauri://localhost,https://tauri.localhost
       - key: RATE_LIMIT_LOGIN
         value: "5"
       - key: RATE_LIMIT_REGISTER

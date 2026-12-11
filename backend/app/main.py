@@ -143,19 +143,6 @@ app = FastAPI(
     openapi_url="/openapi.json" if _docs_enabled else None,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
-    allow_origin_regex=(
-        r"^(https?://(127\.0\.0\.1|localhost)(:\d+)?|app://vcamp)$"
-        if settings.DESKTOP_MODE
-        else None
-    ),
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
-)
-
 
 @app.middleware("http")
 async def security_and_request_logging_middleware(request: Request, call_next):
@@ -223,6 +210,24 @@ async def security_and_request_logging_middleware(request: Request, call_next):
         elapsed_ms,
     )
     return response
+
+
+# Register CORSMiddleware AFTER custom HTTP middleware so it runs outermost:
+# OPTIONS preflight requests and error responses always receive proper CORS headers.
+_cors_origin_regex = (
+    r"^(https?://(127\.0\.0\.1|localhost)(:\d+)?|https://vdart-comp(?:-[a-z0-9-]+)?\.vercel\.app|app://vcamp)$"
+    if (settings.DESKTOP_MODE or not _is_prod)
+    else r"^(https://vdart-comp(?:-[a-z0-9-]+)?\.vercel\.app|app://vcamp)$"
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_origin_regex=_cors_origin_regex,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
+)
 
 
 @app.get("/health")

@@ -79,7 +79,7 @@ def run_all():
     if gemma_key:
         env["GEMMA_API_KEY"] = gemma_key
     env["FRONTEND_URL"] = "https://vcamp-web.vercel.app"
-    env["VCAMP_CORS_ORIGINS"] = "https://vcamp-web.vercel.app,app://vcamp"
+    env.pop("VCAMP_CORS_ORIGINS", None)
 
     log1_f = open(run_tmp / "uvicorn1.log", "w", encoding="utf-8")
     proc = subprocess.Popen(
@@ -192,7 +192,40 @@ def run_all():
         ai_json = r_ai.json()
         print(f"[PASS] 10. /health/ai responded HTTP 200: {ai_json}")
 
-        # 11. CORS check (Vercel origin + PATCH allowed, untrusted origin rejected)
+        # 11. CORS check (Vercel production origin OPTIONS /api/auth/login + POST login + PATCH + untrusted rejection)
+        r_preflight = httpx.options(
+            f"{base}/api/auth/login",
+            headers={
+                "Origin": "https://vdart-comp-five.vercel.app",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "Content-Type,Authorization,Accept,X-Requested-With",
+            },
+            timeout=3.0,
+        )
+        assert r_preflight.status_code == 200, r_preflight.text
+        assert r_preflight.headers.get("access-control-allow-origin") == "https://vdart-comp-five.vercel.app"
+        assert r_preflight.headers.get("access-control-allow-credentials") == "true"
+        assert "POST" in r_preflight.headers.get("access-control-allow-methods", "")
+
+        r_login_cors = httpx.post(
+            f"{base}/api/auth/login",
+            headers={"Origin": "https://vdart-comp-five.vercel.app"},
+            json={"login": "emp.sw@vdart.com", "password": "NewPassword@456"},
+            timeout=3.0,
+        )
+        assert r_login_cors.status_code == 200
+        assert r_login_cors.headers.get("access-control-allow-origin") == "https://vdart-comp-five.vercel.app"
+        assert r_login_cors.headers.get("access-control-allow-credentials") == "true"
+
+        r_login_err_cors = httpx.post(
+            f"{base}/api/auth/login",
+            headers={"Origin": "https://vdart-comp-five.vercel.app"},
+            json={"login": "emp.sw@vdart.com", "password": "WrongPassword!"},
+            timeout=3.0,
+        )
+        assert r_login_err_cors.status_code == 401
+        assert r_login_err_cors.headers.get("access-control-allow-origin") == "https://vdart-comp-five.vercel.app"
+
         r_cors_patch = httpx.options(
             f"{base}/api/questions/categories/1",
             headers={
@@ -212,7 +245,7 @@ def run_all():
             timeout=3.0,
         )
         assert r_cors_bad.status_code == 400 and "access-control-allow-origin" not in r_cors_bad.headers
-        print("[PASS] 11. CORS Vercel origin + PATCH method & untrusted-origin rejection verified")
+        print("[PASS] 11. CORS vdart-comp-five.vercel.app OPTIONS /api/auth/login, POST login, PATCH & untrusted-origin rejection verified")
     finally:
         proc.terminate()
         proc.wait(timeout=10)
