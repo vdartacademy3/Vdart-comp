@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from typing import Optional
 from datetime import datetime
 from ..models.user import EmployeeRole
@@ -30,3 +30,7 @@ class EmployeeUpdate(BaseModel):
     attendance_status: Optional[str] = None
     role: Optional[EmployeeRole] = None
     is_active: Optional[bool] = None
+
+
+class AdminResetPasswordRequest(BaseModel):
+    new_password: str = Field(min_length=8, max_length=128)

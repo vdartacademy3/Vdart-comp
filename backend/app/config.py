@@ -122,7 +122,7 @@ class Settings(BaseModel):
         or bool(getattr(sys, "frozen", False))
     )
     DEBUG: bool = os.getenv("VCAMP_DEBUG", "0") == "1"
-    EXPOSE_DOCS: bool = os.getenv("VCAMP_EXPOSE_DOCS", "0") == "1"
+    EXPOSE_DOCS: bool = os.getenv("VCAMP_EXPOSE_DOCS", "1").strip().lower() not in ("0", "false", "no")
 
     # Paths
     DATA_DIR: Path = DATA_DIR

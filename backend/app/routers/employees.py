@@ -4,7 +4,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models.user import Employee, EmployeeRole, AuditLog
-from ..schemas.employee import EmployeeResponse, EmployeeUpdate
+from ..schemas.employee import EmployeeResponse, EmployeeUpdate, AdminResetPasswordRequest
 from ..schemas.auth import AdminCreateEmployeeRequest
 from ..auth.security import hash_password
 from ..auth.dependencies import get_current_employee, require_admin, require_super_admin
@@ -151,6 +151,32 @@ def update_employee(
     db.commit()
     db.refresh(emp)
     return emp
+
+
+@router.post("/{employee_id}/reset-password")
+def admin_reset_employee_password(
+    employee_id: int,
+    payload: AdminResetPasswordRequest,
+    current_employee: Employee = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Admin / Super Admin endpoint to reset an employee password."""
+    emp = db.query(Employee).filter(Employee.id == employee_id).first()
+    if not emp:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    if emp.role == EmployeeRole.SUPER_ADMIN and current_employee.role != EmployeeRole.SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="Only Super Admins can reset another Super Admin password")
+
+    emp.hashed_password = hash_password(payload.new_password)
+    db.add(
+        AuditLog(
+            employee_id=current_employee.id,
+            action="ADMIN_RESET_PASSWORD",
+            resource=f"EMPLOYEE_{employee_id}",
+        )
+    )
+    db.commit()
+    return {"message": f"Password updated for employee {employee_id}"}
 
 @router.delete("/{employee_id}")
 def delete_employee(

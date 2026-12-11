@@ -69,7 +69,19 @@ def classify_rate_limit(method: str, path: str) -> Optional[RateLimitPolicy]:
     norm_path = path.rstrip("/") or "/"
     win = max(1, int(settings.RATE_LIMIT_WINDOW_SECONDS))
 
-    if norm_path in ("/", "/health", "/health/ready", "/health/ai", "/api/system/health"):
+    if norm_path in (
+        "/",
+        "/health",
+        "/health/ready",
+        "/health/ai",
+        "/docs",
+        "/redoc",
+        "/openapi.json",
+        "/docs/oauth2-redirect",
+        "/api/docs",
+        "/api/redoc",
+        "/api/system/health",
+    ):
         return None
 
     if method == "POST" and norm_path == "/api/auth/login":

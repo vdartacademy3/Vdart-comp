@@ -17,7 +17,7 @@ services:
       - key: VCAMP_DEBUG
         value: "0"
       - key: VCAMP_EXPOSE_DOCS
-        value: "0"
+        value: "1"
       - key: VCAMP_ENABLE_DEMO_ACCOUNTS
         value: "0"
       - key: LOG_LEVEL

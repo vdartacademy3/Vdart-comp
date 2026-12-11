@@ -155,7 +155,7 @@ VCamp connects to the hosted VDart Gemma AI API (`VDart Gemma API`):
   - Startup refuses to boot when `VCAMP_ENV=production` / `ENVIRONMENT=production` uses SQLite or a weak/placeholder JWT secret.
   - Request payload size limit (`VCAMP_MAX_REQUEST_BODY_BYTES=2097152`, extended to `50 MB` only on `/upload` routes), returning `413`.
   - Attaches `X-Request-ID`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Cache-Control: no-store` on `/api/*`, and `Strict-Transport-Security` in production.
-  - Interactive OpenAPI docs (`/api/docs`, `/api/redoc`) are disabled by default in production unless `VCAMP_EXPOSE_DOCS=1`.
+  - Interactive Swagger/ReDoc/OpenAPI docs (`/docs`, `/redoc`, `/openapi.json`, plus `/api/docs` redirect) are controlled via `VCAMP_EXPOSE_DOCS` (`1` to enable, `0` to disable in strict hardened mode).
 
 ---
 
@@ -169,7 +169,7 @@ Copy [`.env.example`](.env.example) to `.env` for local development or configure
 |---|---|---|
 | `ENVIRONMENT` / `VCAMP_ENV` | Runtime mode (`production` enforces PostgreSQL & JWT checks) | `production` |
 | `VCAMP_DEBUG` | Enable debug mode (`0` in production) | `0` |
-| `VCAMP_EXPOSE_DOCS` | Expose `/api/docs` and `/api/redoc` in production (`1` to enable) | `0` |
+| `VCAMP_EXPOSE_DOCS` | Expose Swagger `/docs`, ReDoc `/redoc`, and `/openapi.json` (`1` enabled, `0` disabled) | `1` |
 | `VCAMP_ENABLE_DEMO_ACCOUNTS` | Seed demo accounts on startup (`0` in production) | `0` |
 | `DATABASE_URL` | PostgreSQL connection URL (`postgres://` / `postgresql://` normalized to `postgresql+psycopg://`) | `postgresql://USER:PASS@HOST:5432/vcamp?sslmode=require` |
 | `REDIS_URL` | Redis connection URL (`redis://` or `rediss://`) for distributed rate limiting | `redis://...` |
@@ -242,7 +242,7 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-In development (`VCAMP_ENV=development`), interactive OpenAPI docs are available at `http://127.0.0.1:8000/api/docs`, and SQLite WAL runs locally inside `VCAMP_DATA_DIR`.
+In development (`VCAMP_ENV=development`), interactive OpenAPI docs are available at `http://127.0.0.1:8000/docs`, `http://127.0.0.1:8000/redoc`, and `http://127.0.0.1:8000/openapi.json`, and SQLite WAL runs locally inside `VCAMP_DATA_DIR`.
 
 ### 2. Web Dashboard (`http://127.0.0.1:3000`)
 

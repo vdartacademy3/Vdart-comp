@@ -4,7 +4,7 @@ import uuid
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
@@ -132,14 +132,15 @@ async def lifespan(app: FastAPI):
 
 
 _is_prod = settings.ENVIRONMENT == "production" and not settings.DEBUG
-_docs_enabled = (not _is_prod) or settings.EXPOSE_DOCS
+_docs_enabled = settings.EXPOSE_DOCS
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
     lifespan=lifespan,
-    docs_url="/api/docs" if _docs_enabled else None,
-    redoc_url="/api/redoc" if _docs_enabled else None,
+    docs_url="/docs" if _docs_enabled else None,
+    redoc_url="/redoc" if _docs_enabled else None,
+    openapi_url="/openapi.json" if _docs_enabled else None,
 )
 
 app.add_middleware(
@@ -151,7 +152,7 @@ app.add_middleware(
         else None
     ),
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
 )
 
@@ -273,4 +274,16 @@ def root():
         "version": settings.VERSION,
         "status": "running",
         "docs": app.docs_url,
+        "redoc": app.redoc_url,
+        "openapi": app.openapi_url,
     }
+
+
+if _docs_enabled:
+    @app.get("/api/docs", include_in_schema=False)
+    def legacy_docs_redirect():
+        return RedirectResponse(url="/docs", status_code=307)
+
+    @app.get("/api/redoc", include_in_schema=False)
+    def legacy_redoc_redirect():
+        return RedirectResponse(url="/redoc", status_code=307)
