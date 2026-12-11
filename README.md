@@ -4,7 +4,7 @@
 
 It supports two synchronized runtime modes:
 1. **Cloud / Web Deployment**: Standalone React + Vite dashboard on **Netlify**, FastAPI backend on **Render**, existing production **PostgreSQL**, **Redis** distributed rate limiting, and your hosted **Custom AI server**.
-2. **Windows Desktop Application (`VDart-Companion-Setup-x64.exe`)**: Standalone Electron + Three.js 3D desktop companion with an embedded loopback FastAPI server (`vcamp-backend.exe`), SQLite WAL local persistence, offline attendance queuing, and Windows power/session tracking—engineered for smooth performance on 8 GB RAM Windows 10/11 laptops without a dedicated GPU.
+2. **Windows Desktop Application (`VCamp-Setup.exe`)**: Standalone Electron + React + Three.js 3D desktop companion configured for the cloud backend (`https://vdart-comp.onrender.com/api`) with Windows DPAPI encrypted token storage (`safeStorage`), bundled 3D avatars, system tray controls, and Win32 power/session attendance tracking—with **no** duplicate local database or Python backend packaged inside the installer.
 
 ---
 
@@ -267,16 +267,17 @@ npm run electron:start
 
 ## Windows Desktop EXE Packaging
 
-Build the bundled Python FastAPI backend (`vcamp-backend.exe`), Electron frontend, and single NSIS Windows installer (`VDart-Companion-Setup-x64.exe`):
+Build the cloud-connected React + Electron desktop bundle (`https://vdart-comp.onrender.com/api`) and single NSIS Windows x64 installer (`release/VCamp-Setup.exe`):
 
 ```powershell
-pip install -r backend/requirements.txt pyinstaller
 powershell -ExecutionPolicy Bypass -File scripts\build_windows_installer.ps1
 ```
 
 Build outputs are placed under `release/`:
-- `release/VDart-Companion-Setup-x64.exe`
+- `release/VCamp-Setup.exe`
 - `release/SHA256SUMS.txt`
+
+See [VCamp Windows Desktop Guide](docs/production/VCAMP_WINDOWS_DESKTOP_GUIDE.md) for DPAPI credential storage, auto-update manifest configuration, and code-signing notes.
 
 ---
 

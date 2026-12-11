@@ -6,6 +6,10 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
   'save_app_data',
   'load_app_data',
   'delete_app_data',
+  'save_secure_item',
+  'load_secure_item',
+  'delete_secure_item',
+  'is_secure_storage_available',
   'get_autostart_enabled',
   'set_autostart_enabled',
   'hide_companion',
@@ -47,7 +51,10 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
   'get_system_idle_seconds',
   'show_desktop_notification',
   'get_runtime_diagnostics',
-  'restart_backend_service',
+  'check_for_updates',
+  'download_update',
+  'install_update',
+  'open_logs_folder',
 ]);
 
 const ALLOWED_EVENT_CHANNELS = new Set([
@@ -65,6 +72,7 @@ const ALLOWED_EVENT_CHANNELS = new Set([
   'vcamp:window-moved',
   'vcamp:window-maximized-changed',
   'vcamp:backend-status',
+  'vcamp:update-status',
 ]);
 
 // Synchronous initial runtime info passed via Chromium additionalArguments

@@ -1,4 +1,4 @@
-const { app, powerMonitor, screen } = require('electron');
+const { app, powerMonitor, safeStorage, screen } = require('electron');
 const { execFile } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -13,6 +13,51 @@ function resolveStorageDir() {
   const dir = path.join(app.getPath('userData'), 'vcamp_data');
   fs.mkdirSync(dir, { recursive: true });
   return dir;
+}
+
+function resolveSecureStorageDir() {
+  const dir = path.join(app.getPath('userData'), 'vcamp_secure');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function saveSecureItem(key, value) {
+  const cleanKey = sanitizeStorageKey(key);
+  const filePath = path.join(resolveSecureStorageDir(), `${cleanKey}.enc`);
+  if (value === null || value === undefined || value === '') {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    return true;
+  }
+  if (!safeStorage || !safeStorage.isEncryptionAvailable()) {
+    return false;
+  }
+  const encrypted = safeStorage.encryptString(String(value));
+  fs.writeFileSync(filePath, encrypted);
+  return true;
+}
+
+function loadSecureItem(key) {
+  const cleanKey = sanitizeStorageKey(key);
+  const filePath = path.join(resolveSecureStorageDir(), `${cleanKey}.enc`);
+  if (!fs.existsSync(filePath)) return null;
+  if (!safeStorage || !safeStorage.isEncryptionAvailable()) {
+    return null;
+  }
+  try {
+    const buf = fs.readFileSync(filePath);
+    return safeStorage.decryptString(buf);
+  } catch {
+    return null;
+  }
+}
+
+function deleteSecureItem(key) {
+  const cleanKey = sanitizeStorageKey(key);
+  const filePath = path.join(resolveSecureStorageDir(), `${cleanKey}.enc`);
+  if (fs.existsSync(filePath)) {
+    fs.unlinkSync(filePath);
+  }
+  return true;
 }
 
 function saveAppData(key, payload) {
@@ -454,6 +499,9 @@ module.exports = {
   saveAppData,
   loadAppData,
   deleteAppData,
+  saveSecureItem,
+  loadSecureItem,
+  deleteSecureItem,
   getDeviceIdentity,
   getSystemIdleSeconds,
   getAvailableMonitors,

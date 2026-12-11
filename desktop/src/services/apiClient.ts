@@ -1,5 +1,23 @@
 /// <reference types="vite/client" />
-import { getBundledBackendUrl } from './desktopBridge';
+import {
+  deleteSecureSecret,
+  getBundledBackendUrl,
+  isElectronApp,
+  loadSecureSecret,
+  saveSecureSecret,
+} from './desktopBridge';
+
+export type ConnectionStatus = 'connected' | 'connecting' | 'reconnecting' | 'offline';
+
+export interface CloudHealthResult {
+  reachable: boolean;
+  status: ConnectionStatus;
+  database?: string;
+  latencyMs?: number;
+  message?: string;
+}
+
+const PRODUCTION_CLOUD_API_BASE = 'https://vdart-comp.onrender.com/api';
 
 function normalizeApiBase(raw: string): string {
   const clean = (raw || '').trim().replace(/\/+$/, '');
@@ -13,39 +31,91 @@ const CONFIGURED_URL = normalizeApiBase(
     import.meta.env.VITE_BACKEND_URL ||
     ''
 );
+
 const DEFAULT_BACKEND_URL =
-  CONFIGURED_URL || (import.meta.env.PROD ? '' : 'http://127.0.0.1:8000/api');
+  CONFIGURED_URL ||
+  (import.meta.env.PROD || isElectronApp()
+    ? PRODUCTION_CLOUD_API_BASE
+    : 'http://127.0.0.1:8000/api');
 
 const BACKEND_URL_KEY = 'vcamp_backend_url';
-const TOKEN_KEY = 'vcamp_auth_token';
+const SECURE_TOKEN_KEY = 'vcamp_jwt_token';
+const LEGACY_TOKEN_KEY = 'vcamp_auth_token';
+
+function isLoopbackUrl(url: string): boolean {
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 class ApiClient {
   private token: string | null = null;
+  private connectionStatus: ConnectionStatus = 'connecting';
+  private tokenHydrated = false;
 
   constructor() {
+    // Purge any legacy plaintext JWT previously written to localStorage
     try {
-      this.token = localStorage.getItem(TOKEN_KEY);
-    } catch {
-      this.token = null;
+      const legacy = localStorage.getItem(LEGACY_TOKEN_KEY);
+      if (legacy && !isElectronApp()) {
+        this.token = legacy;
+      }
+      if (isElectronApp() && legacy) {
+        localStorage.removeItem(LEGACY_TOKEN_KEY);
+      }
+    } catch {}
+  }
+
+  private setConnectionStatus(status: ConnectionStatus): void {
+    if (this.connectionStatus === status) return;
+    this.connectionStatus = status;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('vcamp:connection-status', { detail: { status } }));
     }
+  }
+
+  public getConnectionStatus(): ConnectionStatus {
+    return this.connectionStatus;
+  }
+
+  public async hydrateToken(): Promise<string | null> {
+    if (this.tokenHydrated && this.token) return this.token;
+    if (isElectronApp()) {
+      const secureTok = await loadSecureSecret(SECURE_TOKEN_KEY);
+      this.token = secureTok || null;
+    } else {
+      try {
+        this.token = sessionStorage.getItem(LEGACY_TOKEN_KEY) || localStorage.getItem(LEGACY_TOKEN_KEY);
+      } catch {
+        this.token = null;
+      }
+    }
+    this.tokenHydrated = true;
+    return this.token;
   }
 
   public getBaseUrl(): string {
-    const bundledUrl = getBundledBackendUrl();
+    const preloadUrl = normalizeApiBase(getBundledBackendUrl() || '');
     try {
-      const stored = (localStorage.getItem(BACKEND_URL_KEY) || '').trim().replace(/\/+$/, '');
-      if (stored && (!bundledUrl || (!stored.includes('127.0.0.1') && !stored.includes('localhost')))) {
+      const stored = normalizeApiBase(localStorage.getItem(BACKEND_URL_KEY) || '');
+      if (stored && !(import.meta.env.PROD && isLoopbackUrl(stored))) {
         return stored;
       }
-      if (bundledUrl) return bundledUrl;
-      return (stored || DEFAULT_BACKEND_URL).replace(/\/+$/, '');
-    } catch {
-      return bundledUrl || DEFAULT_BACKEND_URL;
+    } catch {}
+    if (preloadUrl && !(import.meta.env.PROD && isLoopbackUrl(preloadUrl))) {
+      return preloadUrl;
     }
+    return DEFAULT_BACKEND_URL;
+  }
+
+  public getOriginUrl(): string {
+    return this.getBaseUrl().replace(/\/api$/, '');
   }
 
   public setBaseUrl(url: string): void {
-    const clean = (url || DEFAULT_BACKEND_URL).trim().replace(/\/+$/, '');
+    const clean = normalizeApiBase(url) || DEFAULT_BACKEND_URL;
     try {
       localStorage.setItem(BACKEND_URL_KEY, clean);
     } catch {}
@@ -53,29 +123,78 @@ class ApiClient {
 
   public setToken(token: string | null) {
     this.token = token;
+    this.tokenHydrated = true;
+    if (isElectronApp()) {
+      try {
+        localStorage.removeItem(LEGACY_TOKEN_KEY);
+      } catch {}
+      if (token && !token.startsWith('local_')) {
+        void saveSecureSecret(SECURE_TOKEN_KEY, token);
+      } else {
+        void deleteSecureSecret(SECURE_TOKEN_KEY);
+      }
+      return;
+    }
+
     try {
       if (token) {
-        localStorage.setItem(TOKEN_KEY, token);
+        sessionStorage.setItem(LEGACY_TOKEN_KEY, token);
       } else {
-        localStorage.removeItem(TOKEN_KEY);
+        sessionStorage.removeItem(LEGACY_TOKEN_KEY);
+        localStorage.removeItem(LEGACY_TOKEN_KEY);
       }
     } catch {}
   }
 
   public getToken(): string | null {
-    if (!this.token) {
-      try {
-        this.token = localStorage.getItem(TOKEN_KEY);
-      } catch {
-        this.token = null;
-      }
-    }
     return this.token;
   }
 
   public isLocalSession(): boolean {
     const tok = this.getToken();
     return !tok || tok.startsWith('local_');
+  }
+
+  public async checkCloudHealth(): Promise<CloudHealthResult> {
+    const started = performance.now();
+    this.setConnectionStatus('connecting');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const res = await fetch(`${this.getOriginUrl()}/health/ready`, {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      const latencyMs = Math.round(performance.now() - started);
+      if (res.ok) {
+        const body = await res.json().catch(() => ({}));
+        this.setConnectionStatus('connected');
+        return {
+          reachable: true,
+          status: 'connected',
+          database: body?.database,
+          latencyMs,
+          message: 'Connected to VCamp Cloud API',
+        };
+      }
+      this.setConnectionStatus('offline');
+      return {
+        reachable: false,
+        status: 'offline',
+        latencyMs,
+        message: `Backend health check returned HTTP ${res.status}`,
+      };
+    } catch {
+      this.setConnectionStatus('offline');
+      return {
+        reachable: false,
+        status: 'offline',
+        latencyMs: Math.round(performance.now() - started),
+        message: 'Unable to reach cloud backend (https://vdart-comp.onrender.com).',
+      };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   public async request<T = any>(endpoint: string, options: RequestInit = {}): Promise<T> {
@@ -90,49 +209,82 @@ class ApiClient {
     }
 
     const base = this.getBaseUrl();
-    if (!base) {
-      throw new Error(
-        'Backend API URL is not configured for production. Set VITE_API_BASE_URL when building or configure Server URL in Settings.'
-      );
-    }
     const url = `${base}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
-    let response: Response;
-    try {
-      response = await fetch(url, {
-        ...options,
-        headers,
-      });
-    } catch {
-      throw new Error('Network error reaching VCamp backend server.');
-    }
+    const method = (options.method || 'GET').toUpperCase();
+    const isLongRoute =
+      endpoint.includes('/conversations/') ||
+      endpoint.includes('/questions/') ||
+      endpoint.includes('/upload');
+    const timeoutMs = isLongRoute ? 45000 : 15000;
+    const maxRetries = method === 'GET' ? 2 : 1;
 
-    if (response.status === 401) {
-      this.setToken(null);
-      window.dispatchEvent(new CustomEvent('vcamp:auth-unauthorized'));
-    }
-
-    if (response.status === 429) {
-      const retryAfter = response.headers.get('Retry-After');
-      let detail = '';
+    let lastErr: Error | null = null;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        const d = await response.json();
-        detail = d.detail || '';
-      } catch {}
-      throw new Error(
-        detail || `Rate limit exceeded. Retry in ${retryAfter ? `${retryAfter}s` : 'a moment'}.`
-      );
+        const response = await fetch(url, {
+          ...options,
+          headers,
+          signal: options.signal || controller.signal,
+        });
+        clearTimeout(timer);
+
+        // Retry transient 502/503/504 errors (e.g. Render cold-start wake)
+        if ((response.status === 502 || response.status === 503 || response.status === 504) && attempt < maxRetries) {
+          this.setConnectionStatus('reconnecting');
+          await sleep(600 * Math.pow(2, attempt));
+          continue;
+        }
+
+        this.setConnectionStatus('connected');
+
+        if (response.status === 401) {
+          this.setToken(null);
+          window.dispatchEvent(new CustomEvent('vcamp:auth-unauthorized'));
+        }
+
+        if (response.status === 429) {
+          const retryAfter = response.headers.get('Retry-After');
+          let detail = '';
+          try {
+            const d = await response.json();
+            detail = d.detail || '';
+          } catch {}
+          throw new Error(
+            detail || `Rate limit exceeded. Retry in ${retryAfter ? `${retryAfter}s` : 'a moment'}.`
+          );
+        }
+
+        if (!response.ok) {
+          let errorMsg = `HTTP Error ${response.status}`;
+          try {
+            const errorData = await response.json();
+            errorMsg = errorData.detail || errorData.message || errorMsg;
+          } catch {}
+          throw new Error(errorMsg);
+        }
+
+        return response.json();
+      } catch (err: any) {
+        clearTimeout(timer);
+        if (err?.name === 'AbortError') {
+          lastErr = new Error('Request to VCamp cloud server timed out.');
+        } else if (err instanceof TypeError || /network|fetch/i.test(String(err?.message || ''))) {
+          lastErr = new Error('Network error reaching VCamp cloud backend.');
+        } else {
+          throw err;
+        }
+        if (attempt < maxRetries) {
+          this.setConnectionStatus('reconnecting');
+          await sleep(600 * Math.pow(2, attempt));
+          continue;
+        }
+      }
     }
 
-    if (!response.ok) {
-      let errorMsg = `HTTP Error ${response.status}`;
-      try {
-        const errorData = await response.json();
-        errorMsg = errorData.detail || errorData.message || errorMsg;
-      } catch {}
-      throw new Error(errorMsg);
-    }
-
-    return response.json();
+    this.setConnectionStatus('offline');
+    throw lastErr || new Error('Unable to reach VCamp cloud backend server.');
   }
 
   public get<T = any>(endpoint: string) {
@@ -149,6 +301,13 @@ class ApiClient {
   public put<T = any>(endpoint: string, data?: any) {
     return this.request<T>(endpoint, {
       method: 'PUT',
+      body: data ? JSON.stringify(data) : undefined,
+    });
+  }
+
+  public patch<T = any>(endpoint: string, data?: any) {
+    return this.request<T>(endpoint, {
+      method: 'PATCH',
       body: data ? JSON.stringify(data) : undefined,
     });
   }

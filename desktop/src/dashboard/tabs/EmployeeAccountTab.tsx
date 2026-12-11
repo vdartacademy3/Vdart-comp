@@ -8,11 +8,15 @@ import {
   ShieldCheck,
   Laptop,
   RefreshCw,
+  Download,
+  FolderOpen,
+  Wifi,
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { useCompanionStore } from '../../stores/companionStore';
-import { apiClient } from '../../services/apiClient';
+import { apiClient, CloudHealthResult } from '../../services/apiClient';
 import { attendanceService } from '../../services/attendanceService';
+import { invokeDesktopCommand, isDesktopApp, listenDesktopEvent } from '../../services/desktopBridge';
 
 export const EmployeeAccountTab: React.FC = () => {
   const { employee, authMode, logout } = useAuthStore();
@@ -36,8 +40,20 @@ export const EmployeeAccountTab: React.FC = () => {
     weekly_approved_ot_minutes: number;
     latest_ot_status: string;
   } | null>(null);
+  const [cloudHealth, setCloudHealth] = useState<CloudHealthResult | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<{
+    status: string;
+    currentVersion?: string;
+    latestVersion?: string;
+    updateAvailable?: boolean;
+    message?: string;
+    readyToInstall?: boolean;
+  } | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   const loadDeviceStatus = async () => {
+    const h = await apiClient.checkCloudHealth();
+    setCloudHealth(h);
     if (authMode !== 'enterprise') return;
     try {
       const [res, ot] = await Promise.all([
@@ -55,7 +71,43 @@ export const EmployeeAccountTab: React.FC = () => {
 
   useEffect(() => {
     void loadDeviceStatus();
+    if (!isDesktopApp()) return;
+    let unlisten: (() => void) | null = null;
+    void listenDesktopEvent<any>('vcamp:update-status', (payload) => {
+      if (payload) setUpdateInfo(payload);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
   }, [authMode, employee?.id]);
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdate(true);
+    const res = await invokeDesktopCommand<any>('check_for_updates', undefined, {
+      status: 'error',
+      message: 'Desktop runtime required for automatic updates.',
+    });
+    setUpdateInfo(res);
+    setCheckingUpdate(false);
+  };
+
+  const handleDownloadAndInstallUpdate = async () => {
+    setCheckingUpdate(true);
+    const dl = await invokeDesktopCommand<any>('download_update', undefined, {
+      ok: false,
+      message: 'Download unavailable.',
+    });
+    setCheckingUpdate(false);
+    if (dl?.ok) {
+      setUpdateInfo({ status: 'ready', readyToInstall: true, message: dl.message });
+    } else {
+      setUpdateInfo({ status: 'error', message: dl?.message || 'Update download failed' });
+    }
+  };
+
+  const handleRestartToInstall = async () => {
+    await invokeDesktopCommand('install_update', undefined, undefined);
+  };
 
   const handleRegisterDevice = async (isReplacement = false) => {
     if (!employee) return;
@@ -319,6 +371,80 @@ export const EmployeeAccountTab: React.FC = () => {
           Running in local offline desktop mode. Sign in with an Enterprise account to manage passwords and server sessions.
         </div>
       )}
+
+      {/* Cloud Backend, Updates & Diagnostics */}
+      <div className="bg-white border border-vcamp-border rounded-2xl p-5 shadow-card space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-vcamp-border pb-3">
+          <h4 className="text-sm font-bold text-vcamp-text flex items-center gap-2">
+            <Wifi className="w-4 h-4 text-vcamp-primary" /> Cloud Connection &amp; App Updates
+          </h4>
+          <span className="text-[11px] font-mono text-vcamp-muted">
+            v{typeof window !== 'undefined' && window.vcampDesktop?.appVersion ? window.vcampDesktop.appVersion : '1.0.0'}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-vcamp-muted truncate">
+            Server: <span className="font-mono text-vcamp-text">{apiClient.getOriginUrl()}</span>
+            {cloudHealth ? ` • ${cloudHealth.reachable ? `Online (${cloudHealth.latencyMs ?? 0}ms)` : 'Offline'}` : ''}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadDeviceStatus()}
+              className="px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-vcamp-border text-vcamp-text font-medium text-xs"
+            >
+              Verify Connection
+            </button>
+            {isDesktopApp() && (
+              <>
+                <button
+                  type="button"
+                  disabled={checkingUpdate}
+                  onClick={() => void handleCheckUpdates()}
+                  className="px-3 py-1.5 rounded-xl bg-vcamp-secondary hover:bg-blue-100 text-vcamp-primary border border-blue-200 font-semibold text-xs flex items-center gap-1"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {checkingUpdate ? 'Checking...' : 'Check Updates'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void invokeDesktopCommand('open_logs_folder', undefined, undefined)}
+                  className="px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-vcamp-border text-vcamp-text font-medium text-xs flex items-center gap-1"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  Logs
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {updateInfo?.message && (
+          <div className="p-2.5 rounded-xl bg-slate-50 border border-vcamp-border text-xs flex flex-wrap items-center justify-between gap-2">
+            <span className="text-vcamp-text">{updateInfo.message}</span>
+            {updateInfo.updateAvailable && !updateInfo.readyToInstall && (
+              <button
+                type="button"
+                disabled={checkingUpdate}
+                onClick={() => void handleDownloadAndInstallUpdate()}
+                className="px-3 py-1 rounded-lg bg-vcamp-primary text-white font-semibold"
+              >
+                Download Update
+              </button>
+            )}
+            {updateInfo.readyToInstall && (
+              <button
+                type="button"
+                onClick={() => void handleRestartToInstall()}
+                className="px-3 py-1 rounded-lg bg-emerald-600 text-white font-semibold"
+              >
+                Restart &amp; Install
+              </button>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Logout Card */}
       <div className="bg-white border border-vcamp-border rounded-2xl p-5 shadow-card flex items-center justify-between gap-4">

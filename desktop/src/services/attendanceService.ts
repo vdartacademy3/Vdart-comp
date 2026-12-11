@@ -9,7 +9,12 @@
  *  - Offline local event queue with automatic retry sync when connectivity returns
  */
 import { apiClient } from './apiClient';
-import { isDesktopApp, listenDesktopEvent } from './desktopBridge';
+import {
+  isDesktopApp,
+  listenDesktopEvent,
+  loadSecureSecret,
+  saveSecureSecret,
+} from './desktopBridge';
 import { localDataService } from './localDataService';
 import { get_native_device_identity, get_system_idle_seconds, NativeDeviceIdentity } from './tauriHelpers';
 
@@ -126,15 +131,26 @@ export class DesktopAttendanceService {
         })
       );
     } catch {}
-    await localDataService.saveItem(DEVICE_SECRET_VAULT_KEY, creds);
+    const savedSecure = await saveSecureSecret(DEVICE_SECRET_VAULT_KEY, JSON.stringify(creds));
+    if (!savedSecure) {
+      await localDataService.saveItem(DEVICE_SECRET_VAULT_KEY, creds);
+    }
   }
 
   private async loadPersistedState(): Promise<void> {
-    const savedCreds = await localDataService.loadItem<StoredDeviceCredentials | null>(
-      DEVICE_SECRET_VAULT_KEY,
-      null
-    );
-    if (savedCreds) this.creds = savedCreds;
+    const secureRaw = await loadSecureSecret(DEVICE_SECRET_VAULT_KEY);
+    if (secureRaw) {
+      try {
+        this.creds = JSON.parse(secureRaw) as StoredDeviceCredentials;
+      } catch {}
+    }
+    if (!this.creds) {
+      const savedCreds = await localDataService.loadItem<StoredDeviceCredentials | null>(
+        DEVICE_SECRET_VAULT_KEY,
+        null
+      );
+      if (savedCreds) this.creds = savedCreds;
+    }
 
     const savedQueue = await localDataService.loadItem<AttendanceQueueEvent[]>(QUEUE_KEY, []);
     if (Array.isArray(savedQueue)) {

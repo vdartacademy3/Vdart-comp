@@ -9,15 +9,19 @@ const {
   nativeImage,
   powerMonitor,
   protocol,
+  safeStorage,
   screen,
+  session,
+  shell,
 } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
-const { BackendManager, checkHealthOnce } = require('./backendManager.cjs');
+const { SafeUpdater } = require('./updater.cjs');
 const {
   NativeMovementRunner,
   deleteAppData,
+  deleteSecureItem,
   getAvailableMonitors,
   getDesktopBoundsForWindow,
   getDesktopWindows,
@@ -25,7 +29,9 @@ const {
   getSystemIdleSeconds,
   getVirtualDesktopBounds,
   loadAppData,
+  loadSecureItem,
   saveAppData,
+  saveSecureItem,
 } = require('./windowsNative.cjs');
 
 // Register secure standard custom protocol before app.whenReady()
@@ -42,17 +48,25 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-app.setAppUserModelId('com.vdart.companion.vcamp');
-app.setName('VDart Companion');
+app.setAppUserModelId('com.vdart.vcamp');
+app.setName('VCamp');
 
 if (process.env.VCAMP_USER_DATA_DIR) {
   app.setPath('userData', path.resolve(process.env.VCAMP_USER_DATA_DIR));
 }
 
-// Simple file + console logger
+function redactSecrets(text) {
+  return String(text || '')
+    .replace(/(Bearer\s+)[A-Za-z0-9\-_\.]+/gi, '$1[REDACTED]')
+    .replace(/(x-api-key\s*[:=]\s*)[^\s,;]+/gi, '$1[REDACTED]')
+    .replace(/("(?:password|api_key|token|access_token|secret|device_secret)"\s*:\s*")[^"]*(")/gi, '$1[REDACTED]$2');
+}
+
+// Structured rotating file + console logger (never logs secrets or passwords)
 function createLogger() {
   const write = (level, msg) => {
-    const line = `${new Date().toISOString()} [${level}] ${msg}\n`;
+    const safeMsg = redactSecrets(msg);
+    const line = `${new Date().toISOString()} [${level}] ${safeMsg}\n`;
     try {
       const logDir = path.join(app.getPath('userData'), 'logs');
       fs.mkdirSync(logDir, { recursive: true });
@@ -78,6 +92,16 @@ function createLogger() {
 }
 
 const logger = createLogger();
+const updater = new SafeUpdater(logger);
+const DEFAULT_CLOUD_API_BASE_URL = 'https://vdart-comp.onrender.com/api';
+
+function resolveCloudApiBaseUrl() {
+  const raw = (process.env.VCAMP_API_BASE_URL || process.env.VITE_API_BASE_URL || DEFAULT_CLOUD_API_BASE_URL)
+    .trim()
+    .replace(/\/+$/, '');
+  if (!raw) return DEFAULT_CLOUD_API_BASE_URL;
+  return raw.endsWith('/api') ? raw : `${raw}/api`;
+}
 
 // Enforce single instance (second launch focuses existing companion window)
 const singleLock = app.requestSingleInstanceLock();
@@ -88,12 +112,12 @@ if (!singleLock) {
 
 let mainWindow = null;
 let tray = null;
-let backendManager = new BackendManager(logger);
 let movementRunner = null;
 let isQuitting = false;
 let currentAlwaysOnTop = true;
 let dragOffset = null;
 let dragTimer = null;
+let rendererCrashCount = 0;
 
 function stopWindowDrag() {
   if (dragTimer) {
@@ -193,7 +217,7 @@ function rebuildTrayMenu() {
 
   const menu = Menu.buildFromTemplate([
     {
-      label: mainWindow && mainWindow.isVisible() ? 'Hide VCamp Companion' : 'Show VCamp Companion',
+      label: mainWindow && mainWindow.isVisible() ? 'Hide VCamp' : 'Show VCamp',
       click: () => {
         if (!mainWindow || mainWindow.isDestroyed()) return;
         if (mainWindow.isVisible()) {
@@ -207,12 +231,22 @@ function rebuildTrayMenu() {
       },
     },
     {
-      label: 'Open Workspace & Dashboard',
+      label: 'Open Employee Portal',
       click: () => showWindowAndFocus('vcamp:open-dashboard'),
     },
     {
-      label: 'Desktop Settings',
+      label: 'Preferences & Settings',
       click: () => showWindowAndFocus('vcamp:open-settings'),
+    },
+    {
+      label: 'Check for Updates',
+      click: async () => {
+        const res = await updater.checkForUpdates();
+        showWindowAndFocus();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('vcamp:update-status', res);
+        }
+      },
     },
     { type: 'separator' },
     {
@@ -236,7 +270,7 @@ function rebuildTrayMenu() {
     },
     { type: 'separator' },
     {
-      label: 'Quit VDart Companion',
+      label: 'Quit VCamp',
       click: () => {
         void gracefulQuit();
       },
@@ -249,7 +283,7 @@ function setupTray() {
   const iconPath = resolveIconPath();
   const image = iconPath ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
   tray = new Tray(image);
-  tray.setToolTip('VDart Companion (VCamp)');
+  tray.setToolTip('VCamp — VDart Workplace Companion');
   tray.on('double-click', () => {
     showWindowAndFocus();
     rebuildTrayMenu();
@@ -266,7 +300,7 @@ function createMainWindow(backendApiUrl, startMinimized) {
   const initY = Math.round(work.y + (work.height - initH) / 2);
 
   const win = new BrowserWindow({
-    title: 'VDart Companion (VCamp)',
+    title: 'VCamp',
     icon: resolveIconPath(),
     width: initW,
     height: initH,
@@ -350,7 +384,40 @@ function createMainWindow(backendApiUrl, startMinimized) {
     }
   });
 
+  win.webContents.on('render-process-gone', (_event, details) => {
+    logger.error(`Renderer process gone: reason=${details.reason} exitCode=${details.exitCode}`);
+    if (!isQuitting && rendererCrashCount < 3) {
+      rendererCrashCount += 1;
+      setTimeout(() => {
+        if (win && !win.isDestroyed()) {
+          void win.loadURL(devUrl && !app.isPackaged ? devUrl : 'app://vcamp/index.html');
+        }
+      }, 600);
+    }
+  });
+
   return win;
+}
+
+function setupMediaAndPermissionHandlers() {
+  const isTrustedOrigin = (originUrl) => {
+    const raw = String(originUrl || '');
+    return raw.startsWith('app://vcamp') || raw.startsWith('http://127.0.0.1:1420');
+  };
+  const allowedPerms = new Set(['media', 'audioCapture', 'notifications']);
+
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin) => {
+    return isTrustedOrigin(requestingOrigin) && allowedPerms.has(permission);
+  });
+
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => {
+    const origin = wc ? wc.getURL() : '';
+    const allowed = isTrustedOrigin(origin) && allowedPerms.has(permission);
+    if (!allowed) {
+      logger.warn(`Denied permission '${permission}' for origin '${origin}'`);
+    }
+    callback(allowed);
+  });
 }
 
 function setupPowerAndSessionEvents() {
@@ -386,6 +453,16 @@ function registerIpcHandlers() {
   handle('save_app_data', ({ key, payload }) => saveAppData(key, payload));
   handle('load_app_data', ({ key }) => loadAppData(key));
   handle('delete_app_data', ({ key }) => deleteAppData(key));
+  handle('save_secure_item', ({ key, value }) => saveSecureItem(key, value));
+  handle('load_secure_item', ({ key }) => loadSecureItem(key));
+  handle('delete_secure_item', ({ key }) => deleteSecureItem(key));
+  handle('is_secure_storage_available', () => {
+    try {
+      return Boolean(safeStorage && safeStorage.isEncryptionAvailable());
+    } catch {
+      return false;
+    }
+  });
 
   handle('get_autostart_enabled', () => {
     try {
@@ -617,7 +694,7 @@ function registerIpcHandlers() {
     try {
       if (Notification.isSupported()) {
         const n = new Notification({
-          title: String(title || 'VDart Companion'),
+          title: String(title || 'VCamp'),
           body: String(body || ''),
           icon: resolveIconPath(),
         });
@@ -627,38 +704,46 @@ function registerIpcHandlers() {
     } catch {}
   });
   handle('get_runtime_diagnostics', async () => {
-    const status = backendManager.getStatus();
-    const health = status.port ? await checkHealthOnce(status.port) : { ok: false };
+    let dpapiAvailable = false;
+    try {
+      dpapiAvailable = Boolean(safeStorage && safeStorage.isEncryptionAvailable());
+    } catch {}
     return {
       appVersion: app.getVersion(),
       userDataDir: app.getPath('userData'),
       logsDir: path.join(app.getPath('userData'), 'logs'),
-      backend: { ...status, healthy: Boolean(health.ok) },
+      cloudApiUrl: resolveCloudApiBaseUrl(),
+      dpapiEncryptionAvailable: dpapiAvailable,
+      packaged: app.isPackaged,
     };
   });
-  handle('restart_backend_service', async () => {
-    await backendManager.stop();
-    const url = await backendManager.start();
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('vcamp:backend-status', { apiBaseUrl: url, healthy: true });
-    }
-    return url;
+  handle('open_logs_folder', async () => {
+    const logDir = path.join(app.getPath('userData'), 'logs');
+    fs.mkdirSync(logDir, { recursive: true });
+    await shell.openPath(logDir);
+    return logDir;
   });
+  handle('check_for_updates', async () => updater.checkForUpdates());
+  handle('download_update', async () => {
+    return updater.downloadUpdate((progress) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('vcamp:update-status', { status: 'downloading', ...progress });
+      }
+    });
+  });
+  handle('install_update', () => updater.installDownloadedUpdate(() => gracefulQuit()));
 }
 
 async function gracefulQuit() {
   if (isQuitting) return;
   isQuitting = true;
-  logger.info('Shutting down VDart Companion...');
+  logger.info('Shutting down VCamp...');
   try {
     movementRunner && movementRunner.stop(true);
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('vcamp:cleanup-before-exit', {});
       await new Promise((r) => setTimeout(r, 250));
     }
-  } catch {}
-  try {
-    await backendManager.stop();
   } catch {}
   try {
     tray && tray.destroy();
@@ -675,7 +760,6 @@ app.on('second-instance', () => {
 app.on('before-quit', () => {
   if (!isQuitting) {
     isQuitting = true;
-    void backendManager.stop();
   }
 });
 
@@ -683,32 +767,25 @@ app.on('window-all-closed', () => {
   // Keep alive in system tray unless user explicitly quits
 });
 
+process.on('uncaughtException', (err) => {
+  logger.error(`Uncaught main-process error: ${err?.message || err}`);
+});
+
+process.on('unhandledRejection', (reason) => {
+  logger.error(`Unhandled main-process rejection: ${reason?.message || reason}`);
+});
+
 app.whenReady().then(async () => {
   registerAppProtocol();
+  setupMediaAndPermissionHandlers();
   registerIpcHandlers();
   setupPowerAndSessionEvents();
 
-  let backendApiUrl = '';
-  try {
-    backendApiUrl = await backendManager.start();
-  } catch (err) {
-    logger.error(`Initial backend startup failed: ${err.message}`);
-    dialog.showErrorBox(
-      'VDart Companion Startup Error',
-      `The bundled backend service failed to start.\n\n${err.message}\n\nPlease check logs in:\n${path.join(
-        app.getPath('userData'),
-        'logs'
-      )}`
-    );
-    await backendManager.stop();
-    app.exit(1);
-    return;
-  }
-
+  const cloudApiUrl = resolveCloudApiBaseUrl();
   const startMinimized = process.argv.includes('--minimized');
-  mainWindow = createMainWindow(backendApiUrl, startMinimized);
+  mainWindow = createMainWindow(cloudApiUrl, startMinimized);
   movementRunner = new NativeMovementRunner(() => mainWindow);
   setupTray();
 
-  logger.info(`VDart Companion started cleanly (backend=${backendApiUrl}, packaged=${app.isPackaged})`);
+  logger.info(`VCamp desktop started cleanly (cloudApi=${cloudApiUrl}, packaged=${app.isPackaged})`);
 });

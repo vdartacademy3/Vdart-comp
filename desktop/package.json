@@ -2,7 +2,7 @@
   "name": "vcamp-desktop",
   "private": true,
   "version": "1.0.0",
-  "description": "VDart Companion (VCamp) — Standalone 3D AI Desktop Companion & Attendance Client",
+  "description": "VCamp — VDart Workplace 3D AI Desktop Companion",
   "author": "VDart Digital",
   "main": "electron/main.cjs",
   "type": "module",
@@ -40,8 +40,8 @@
     "vite": "^6.0.7"
   },
   "build": {
-    "appId": "com.vdart.companion.vcamp",
-    "productName": "VDart Companion",
+    "appId": "com.vdart.vcamp",
+    "productName": "VCamp",
     "copyright": "Copyright © 2026 VDart Digital",
     "electronLanguages": [
       "en-US"
@@ -54,16 +54,12 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
-      "!node_modules/**/*"
+      "!electron/backendManager.cjs",
+      "!node_modules/**/*",
+      "!**/.env*",
+      "!**/*.db*"
     ],
     "extraResources": [
-      {
-        "from": "../backend/dist/vcamp-backend",
-        "to": "backend",
-        "filter": [
-          "**/*"
-        ]
-      },
       {
         "from": "build",
         "to": "icons",
@@ -83,7 +79,7 @@
         }
       ],
       "icon": "build/icon.ico",
-      "artifactName": "VDart-Companion-Setup-${arch}.${ext}"
+      "artifactName": "VCamp-Setup.exe"
     },
     "nsis": {
       "oneClick": false,
@@ -94,10 +90,10 @@
       "include": "build/installer.nsh",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "VDart Companion",
-      "uninstallDisplayName": "VDart Companion (VCamp)",
+      "shortcutName": "VCamp",
+      "uninstallDisplayName": "VCamp (VDart Companion)",
       "deleteAppDataOnUninstall": false,
-      "artifactName": "VDart-Companion-Setup-${arch}.${ext}"
+      "artifactName": "VCamp-Setup.exe"
     }
   }
 }
