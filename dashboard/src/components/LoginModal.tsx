@@ -23,6 +23,16 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onSuccess }) => 
     }
   };
 
+  const handleDemoAdminLogin = async () => {
+    setLoginInput('admin');
+    setPassword('admin123');
+    clearError();
+    const ok = await login('admin', 'admin123');
+    if (ok && onSuccess) {
+      onSuccess();
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 backdrop-blur-sm p-4">
       <div className="w-full max-w-md bg-white border border-vcamp-border rounded-2xl shadow-xl p-6 sm:p-8 space-y-6">
@@ -90,6 +100,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onSuccess }) => 
             className="w-full py-2.5 rounded-xl bg-vcamp-primary hover:bg-vcamp-primaryHover text-white font-semibold text-xs transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
           >
             {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Sign In'}
+          </button>
+
+          <button
+            type="button"
+            disabled={isLoading}
+            onClick={handleDemoAdminLogin}
+            className="w-full py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-vcamp-border text-vcamp-text font-medium text-xs transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
+          >
+            Demo Admin Login (<span className="font-mono">admin</span> / <span className="font-mono">admin123</span>)
           </button>
         </form>
       </div>

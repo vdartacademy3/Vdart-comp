@@ -19,7 +19,9 @@ services:
       - key: VCAMP_EXPOSE_DOCS
         value: "1"
       - key: VCAMP_ENABLE_DEMO_ACCOUNTS
-        value: "0"
+        value: "1"
+      - key: VCAMP_DEMO_ADMIN_PASSWORD
+        value: admin123
       - key: LOG_LEVEL
         value: INFO
       - key: VCAMP_DATA_DIR

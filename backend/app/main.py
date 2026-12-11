@@ -49,10 +49,8 @@ def init_db():
     if not settings.ENABLE_DEMO_ACCOUNTS:
         return
 
-    admin_pw = os.getenv("VCAMP_DEMO_ADMIN_PASSWORD", "").strip()
+    admin_pw = os.getenv("VCAMP_DEMO_ADMIN_PASSWORD", "admin123").strip() or "admin123"
     user_pw = os.getenv("VCAMP_DEMO_USER_PASSWORD", "").strip()
-    if not admin_pw or not user_pw:
-        return
 
     db = SessionLocal()
     try:
@@ -68,20 +66,27 @@ def init_db():
                 "HR & Platform Ops",
                 "Enterprise Console",
             ),
-            (
-                "employee@vcamp.ai",
-                "employee",
-                "VCamp Employee",
-                user_pw,
-                EmployeeRole.EMPLOYEE,
-                "Engineering",
-                "VCAMP-EMP01",
-                "Core Product",
-                "VCamp Companion",
-            ),
         ]
+        if user_pw:
+            demo_specs.append(
+                (
+                    "employee@vcamp.ai",
+                    "employee",
+                    "VCamp Employee",
+                    user_pw,
+                    EmployeeRole.EMPLOYEE,
+                    "Engineering",
+                    "VCAMP-EMP01",
+                    "Core Product",
+                    "VCamp Companion",
+                )
+            )
         for email, username, full_name, raw_pw, role, dept, emp_code, team_name, proj_name in demo_specs:
-            existing = db.query(Employee).filter(Employee.email == email).first()
+            existing = (
+                db.query(Employee)
+                .filter((Employee.email == email) | (Employee.username == username))
+                .first()
+            )
             if existing is None:
                 emp = Employee(
                     email=email,
