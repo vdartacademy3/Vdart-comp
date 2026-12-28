@@ -1,3 +1,5 @@
+Intern id-A3069
+Name -Simathi
 # VCamp (VDart Companion) — Windows Desktop Companion, AI Wellbeing & Automatic Attendance Platform
 
 VCamp (VDart Companion) is an Electron + React + Three.js + FastAPI Windows desktop companion and workforce management system engineered for smooth performance on 8 GB RAM Windows 11 laptops without a dedicated GPU.
@@ -6,7 +8,7 @@ VCamp (VDart Companion) is an Electron + React + Three.js + FastAPI Windows desk
 
 ## Core Architecture
 
-```
+```text
 Vdart-comp/
 ├── desktop/                       # Electron + React + Three.js desktop companion client
 │   ├── electron/                  # Main process, preload bridge, backend supervisor, Win32 helpers
@@ -51,11 +53,13 @@ Copy `.env.example` to `.env` for local or server customization (never commit `.
 ## Development Setup & Build Instructions
 
 ### Prerequisites
+
 - Windows 11/10 (x64)
 - Node.js `v20+` / `v24+`
 - Python `3.11+` (`pip install -r backend/requirements.txt pyinstaller`)
 
 ### Run Dashboard (`http://127.0.0.1:3000`)
+
 ```powershell
 cd dashboard
 npm install
@@ -64,6 +68,7 @@ npm run build
 ```
 
 ### Run Desktop Electron App (Dev)
+
 ```powershell
 cd desktop
 npm install
@@ -72,10 +77,13 @@ npm run electron:start
 ```
 
 ### Build Single Production Windows Installer
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build_windows_installer.ps1
 ```
+
 Output:
+
 - `release/VDart-Companion-Setup-x64.exe`
 - `release/SHA256SUMS.txt`
 
