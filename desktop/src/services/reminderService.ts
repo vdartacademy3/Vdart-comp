@@ -185,6 +185,27 @@ class ReminderService {
       return { title: title || 'Quick Reminder', dueTime: targetDate, priority };
     }
 
+    // Pattern 1b: "after X minutes / hours / secs" (only for explicit reminder requests)
+    const afterMatch =
+      /\bremind\b/i.test(text) && text.match(/\bafter\s+(\d+)\s*(mins?|minutes?|hours?|hrs?|secs?|seconds?)\b/i);
+    if (afterMatch) {
+      const amount = parseInt(afterMatch[1], 10);
+      const unit = afterMatch[2].toLowerCase();
+      let ms = 0;
+      if (unit.startsWith('sec')) ms = amount * 1000;
+      else if (unit.startsWith('hour') || unit.startsWith('hr')) ms = amount * 3600 * 1000;
+      else ms = amount * 60 * 1000;
+
+      targetDate = new Date(Date.now() + ms);
+      title = text
+        .replace(/\bremind(\s+me)?(\s+to)?\b/i, '')
+        .replace(afterMatch[0], '')
+        .replace(/\bcan\s+you\b/i, '')
+        .replace(/\bto\s+/i, '')
+        .trim();
+      return { title: title || 'Quick Reminder', dueTime: targetDate, priority };
+    }
+
     // Pattern 2: "at 4:30 pm" or "at 16:00" or "at 5pm"
     const atMatch = text.match(/\bat\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i);
     if (atMatch) {
