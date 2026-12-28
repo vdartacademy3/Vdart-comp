@@ -201,7 +201,9 @@ class ReminderService {
         .replace(/\bremind(\s+me)?(\s+to)?\b/i, '')
         .replace(afterMatch[0], '')
         .replace(/\bcan\s+you\b/i, '')
-        .replace(/\bto\s+/i, '')
+        .trim()
+        // Only strip a leading "to " so titles like "go to gym" stay intact
+        .replace(/^to\s+/i, '')
         .trim();
       return { title: title || 'Quick Reminder', dueTime: targetDate, priority };
     }

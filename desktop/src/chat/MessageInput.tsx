@@ -97,18 +97,28 @@ export const MessageInput: React.FC = () => {
     }
 
     const parsedReminder = reminderService.parseNaturalLanguage(textToSend);
+    let reminderCreated = false;
+    let reminderConfirmText = '';
     if (parsedReminder) {
-      reminderService.addReminder({
-        title: parsedReminder.title,
-        dueTime: parsedReminder.dueTime,
-        priority: parsedReminder.priority,
-      });
-      setStatusMessage(
-        `Reminder scheduled: "${parsedReminder.title}" at ${parsedReminder.dueTime.toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-        })}`
-      );
+      try {
+        reminderService.addReminder({
+          title: parsedReminder.title,
+          dueTime: parsedReminder.dueTime,
+          priority: parsedReminder.priority,
+        });
+        reminderCreated = true;
+        reminderConfirmText = `Reminder set: "${parsedReminder.title}" at ${parsedReminder.dueTime.toLocaleTimeString(
+          [],
+          { hour: '2-digit', minute: '2-digit' }
+        )}`;
+      } catch {
+        // Don't claim success if the reminder could not be stored
+        reminderCreated = false;
+        reminderConfirmText = '';
+      }
+      if (reminderCreated) {
+        setStatusMessage(reminderConfirmText);
+      }
     }
 
     const userMsg = addMessage({
@@ -120,14 +130,23 @@ export const MessageInput: React.FC = () => {
     });
 
     const chatIntent = detectChatAnimationIntent(textToSend);
-    if (chatIntent) {
+    if (chatIntent && !reminderCreated) {
       animationController.trigger(chatIntent, { source: 'intent' });
     }
 
-    setIsLoading(true);
-    setState('thinking');
+    if (reminderCreated) {
+      addMessage({
+        role: 'assistant',
+        content: reminderConfirmText,
+        language: 'en',
+        sentiment: 'neutral',
+      });
+      setState('idle');
+    } else {
+      setIsLoading(true);
+      setState('thinking');
 
-    try {
+      try {
       let replyContent = '';
       let replyLanguage: 'ta' | 'en' | 'tanglish' = 'en';
       let backendSuggestedQuestion: any = null;
@@ -255,6 +274,7 @@ export const MessageInput: React.FC = () => {
     } finally {
       animationController.onAIProcessingEnd();
       setIsLoading(false);
+    }
     }
   };
 
