@@ -125,6 +125,16 @@ Vdart-comp/
 
 ---
 
+## Reminders
+
+Chatbot reminders are parsed client-side from natural language in `desktop/src/services/reminderService.ts`:
+
+- `"remind me in 1 minute"`, `"remind me after 1 minute"`, `"remind me at 5pm"` → a reminder is created with a clean title and due time.
+- The assistant confirms it in chat (`Reminder set: "<title>" at HH:MM`) instead of replying with a generic greeting.
+- The desktop reminder background check polls every 2 seconds (`ReminderService.startBackgroundCheck`) and fires an OS notification, robot attentive wave, and spoken announcement at the due time (`triggerReminderAlert` in `desktop/src/services/reminderService.ts`).
+
+---
+
 ## Custom AI Server Integration
 
 VCamp connects to the hosted VDart Gemma AI API (`VDart Gemma API`):
