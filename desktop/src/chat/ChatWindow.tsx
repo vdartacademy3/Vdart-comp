@@ -233,14 +233,23 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ style, className, embedd
               </button>
             </div>
           </div>
-          <ActionControlsPanel
-            compact
-            activeState={animState.activeState}
-            descriptors={selectedCharacterId !== 'vcamp_robot' ? characterDescriptors : []}
-            onSelectAction={(_state, actionKey) =>
-              playAction(actionKey, { source: 'studio', loopOverride: 'auto' })
-            }
-          />
+          {selectedCharacterId !== 'vcamp_robot' ? (
+            <ActionControlsPanel
+              compact
+              activeState={animState.activeState}
+              descriptors={characterDescriptors}
+              onSelectAction={(_state, actionKey) =>
+                playAction(actionKey, { source: 'studio', loopOverride: 'auto' })
+              }
+            />
+          ) : (
+            <p
+              data-testid="robot-actions-notice"
+              className="text-[10px] text-vcamp-muted text-center py-2 px-2 rounded-xl bg-white border border-vcamp-border"
+            >
+              VCamp Robot uses automatic procedural expressions rather than GLB skeletal actions.
+            </p>
+          )}
         </div>
       )}
 

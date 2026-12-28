@@ -590,6 +590,9 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
       companionNickname: get().companionNickname,
     });
     const charSpeed = get().characterSettings[resolved]?.animationSpeed ?? DEFAULT_CHARACTER_SETTINGS.animationSpeed;
+    if (prevSelected !== resolved) {
+      animationController.setDescriptors([]);
+    }
     animationController.reset('system');
     animationController.setPlaybackSpeed(charSpeed);
 
@@ -602,6 +605,7 @@ export const useCompanionStore = create<CompanionStore>((set, get) => ({
       modelError: null,
       characterLoadStatus: resolved === 'vcamp_robot' || keepReady ? 'ready' : 'loading',
       characterLoadError: null,
+      ...(prevSelected !== resolved ? { characterDescriptors: [] } : {}),
     });
   },
   setDefaultCharacterId: (id) => {

@@ -212,14 +212,23 @@ export const EmployeeAvatarTab: React.FC = () => {
             <CompanionScene forceActive />
           </div>
 
-          <ActionControlsPanel
-            compact
-            activeState={activeAnimState}
-            descriptors={characterDescriptors}
-            onSelectAction={(_, actionKey) =>
-              animationController.playAction(actionKey, { source: 'studio', force: true })
-            }
-          />
+          {selectedCharacterId !== 'vcamp_robot' ? (
+            <ActionControlsPanel
+              compact
+              activeState={activeAnimState}
+              descriptors={characterDescriptors}
+              onSelectAction={(_, actionKey) =>
+                animationController.playAction(actionKey, { source: 'studio', force: true })
+              }
+            />
+          ) : (
+            <p
+              data-testid="robot-actions-notice"
+              className="text-[11px] text-vcamp-muted text-center py-2 px-3 rounded-xl bg-slate-50 border border-vcamp-border"
+            >
+              VCamp Robot uses automatic procedural expressions rather than GLB skeletal actions.
+            </p>
+          )}
         </div>
       </div>
     </div>

@@ -29,6 +29,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { companionMovementController } from '../services/companionMovementController';
+import { useCompanionStore } from '../stores/companionStore';
 import { useDesktopStore } from '../stores/desktopStore';
 import { set_native_animation_paused } from '../services/tauriHelpers';
 
@@ -50,6 +51,7 @@ export const CompanionActionPanel: React.FC<CompanionActionPanelProps> = ({
   className = '',
 }) => {
   const [lastTriggered, setLastTriggered] = useState<string | null>(null);
+  const selectedCharacterId = useCompanionStore((s) => s.selectedCharacterId);
   const { physics, isAnimationPaused, setAnimationPaused } = useDesktopStore();
 
   const trigger = (id: string, fn: () => void) => {
@@ -311,7 +313,16 @@ export const CompanionActionPanel: React.FC<CompanionActionPanelProps> = ({
           <p className="text-[9px] font-bold uppercase tracking-wider text-vcamp-muted mb-1">
             GLB Animation Controls
           </p>
-          {renderGrid(animationButtons, 'grid-cols-4')}
+          {selectedCharacterId !== 'vcamp_robot' ? (
+            renderGrid(animationButtons, 'grid-cols-4')
+          ) : (
+            <p
+              data-testid="robot-actions-notice"
+              className="text-[10px] text-vcamp-muted text-center py-2 px-2 rounded-xl bg-slate-50 border border-vcamp-border"
+            >
+              VCamp Robot uses automatic procedural expressions rather than GLB skeletal actions.
+            </p>
+          )}
         </div>
       </div>
     </div>
